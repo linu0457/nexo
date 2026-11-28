@@ -419,12 +419,17 @@ def tjek():
     if not env.get("ELDORADO_CLIENT_ID") or not env.get("ELDORADO_CLIENT_SECRET"):
         say("FEJL: ELDORADO_CLIENT_ID og ELDORADO_CLIENT_SECRET skal stå i .env.")
         return 1
-    metas = sorted(ARKIV.glob("*/meta.json"))
-    if metas:
-        old = jread(metas[-1], {}).get("klient_hash", "")
-        if old and old == hashlib.sha256(env["ELDORADO_CLIENT_ID"].encode()).hexdigest()[:16]:
-            say("ADVARSEL: ELDORADO_CLIENT_ID er STADIG den samme som på den gamle konto. Skift den (og hemmeligheden) i .env.")
-            return 1
+    same_id_as_archive = False
+    for m in sorted(ARKIV.glob("*/meta.json")):
+        h = jread(m, {}).get("klient_hash", "")
+        if h and h == hashlib.sha256(env["ELDORADO_CLIENT_ID"].encode()).hexdigest()[:16]:
+            same_id_as_archive = True       # only a hint: the archive may have been made AFTER the keys were changed
+    try:
+        dup = [l for l in (HERE / ".env").read_text(encoding="utf-8-sig").splitlines() if re.match(r"\s*ELDORADO_CLIENT_(ID|SECRET)\s*=", l)]
+        if len(dup) > 2:
+            say("OBS: ELDORADO_CLIENT_ID / ELDORADO_CLIENT_SECRET står flere gange i .env. Den SIDSTE linje tæller. Slet de gamle linjer.")
+    except OSError:
+        pass
     try:
         from eldorado_client import EldoradoClient
         c = EldoradoClient()
@@ -453,10 +458,17 @@ def tjek():
     ok_e, flag, _ = attempt(c.seller_api_eligibility)
     if ok_e and isinstance(flag, dict) and "isEligible" in flag:
         say(f"Eldorados svar om Seller API-adgang: isEligible = {str(flag['isEligible']).lower()} (kun til information - de rigtige opslag herunder afgør det)")
-    ok_o, orders, why_o = attempt(lambda: c.list_seller_orders("Completed", 5))
+    seen, why_o = set(), ""
+    for st in ("Paid", "Delivered", "Received", "Completed"):
+        ok_s, d, why = attempt(lambda st=st: c.list_seller_orders(st, 50))
+        if not ok_s:
+            why_o = why
+            break
+        seen |= {o.get("id") for o in ((d or {}).get("results") or []) if isinstance(o, dict) and o.get("id")}
+    ok_o = not why_o
     ok_f, offers, why_f = attempt(lambda: c.request("GET", "/api/flexibleOffers/me/search",
                                                    params={"offerState": "Active", "category": "Account", "pageIndex": 1, "pageSize": 1}))
-    say("Ordre-opslag:  " + (f"virker ({len((orders or {}).get('results') or [])} nyeste gennemførte ordrer fundet)" if ok_o else f"FEJL ({why_o})"))
+    say("Ordre-opslag:  " + (f"virker ({len(seen)} nyeste ordrer fundet)" if ok_o else f"FEJL ({why_o})"))
     say("Offer-opslag:  " + ("virker" if ok_f else f"FEJL ({why_f})"))
     if not (ok_o and ok_f):
         denied = "403" in why_o + why_f or "401" in why_o + why_f
@@ -467,6 +479,23 @@ def tjek():
         else:
             say("FEJL: kunne ikke gennemføre opslagene (se ovenfor). Tjek internettet og prøv igen.")
         return 1
+    archived = set()
+    for f in sorted(ARKIV.glob("*/arkiv.json")):
+        try:
+            archived |= {o.get("id") for o in (json.loads(f.read_text(encoding="utf-8")).get("ordrer") or []) if isinstance(o, dict) and o.get("id")}
+        except (OSError, ValueError):
+            pass
+    if archived and seen:
+        both = archived & seen
+        if both:
+            say(f"FEJL: {len(both)} af kontoens {len(seen)} nyeste ordrer findes i arkivet fra den GAMLE konto. Nøglerne i .env hører altså til den gamle konto.")
+            say("Log ind på den NYE konto, lav nøgler under Dashboard -> Seller API, og sæt dem i .env.")
+            return 1
+        say(f"Kontoen er en anden end den arkiverede: ingen af de {len(seen)} nyeste ordrer findes i arkivet fra den gamle konto.")
+    elif archived:
+        say("Kontoen har ingen ordrer endnu, så jeg kan ikke se, om den er en anden end den gamle. Opslagene virker.")
+    if same_id_as_archive:
+        say("Bemærk: Client ID er det samme som da arkivet blev lavet. Det er forventet, hvis du skiftede nøglerne i .env FØR du kørte skift_konto.bat.")
     say(f"Butiksnavn i Discord-beskeder: {env.get('SHOP_NAME') or '(ikke sat)'}   <- ret SHOP_NAME i .env, hvis det er en anden butik")
     say("Nu kan du køre opdater.bat.")
     return 0
