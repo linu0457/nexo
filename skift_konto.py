@@ -443,7 +443,13 @@ def tjek():
     say("OK: login på Eldorado virker.")
     try:
         r = c.seller_api_eligibility()
-        say("Seller API-adgang: " + json.dumps(r, ensure_ascii=False)[:200])
+        if isinstance(r, dict) and r.get("isEligible") is False:
+            say("FEJL: Kontoen har IKKE adgang til Seller API endnu (isEligible: false).")
+            say("Ifølge Eldorado kan kun verificerede sælgere bruge Seller API. Få den nye konto verificeret hos Eldorado")
+            say("(er den allerede verificeret, så kontakt Eldorado support: https://www.eldorado.gg/contact-us) og kør tjekket igen.")
+            say("Indtil da kan dashboardet ikke hente data fra kontoen, selvom nøglerne er rigtige.")
+            return 1
+        say("Seller API-adgang: " + ("OK (isEligible: true)." if isinstance(r, dict) and r.get("isEligible") is True else json.dumps(r, ensure_ascii=False)[:200]))
     except Exception as e:
         say(f"OBS: kunne ikke læse API-adgangen ({type(e).__name__}). Login virker, så det er sandsynligvis i orden.")
     try:
