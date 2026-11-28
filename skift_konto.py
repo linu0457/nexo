@@ -441,22 +441,32 @@ def tjek():
             say(f"FEJL: kunne ikke tale med Eldorado ({type(e).__name__}). Tjek internettet og prøv igen.")
         return 1
     say("OK: login på Eldorado virker.")
-    try:
-        r = c.seller_api_eligibility()
-        if isinstance(r, dict) and r.get("isEligible") is False:
-            say("FEJL: Kontoen har IKKE adgang til Seller API endnu (isEligible: false).")
-            say("Ifølge Eldorado kan kun verificerede sælgere bruge Seller API. Få den nye konto verificeret hos Eldorado")
-            say("(er den allerede verificeret, så kontakt Eldorado support: https://www.eldorado.gg/contact-us) og kør tjekket igen.")
-            say("Indtil da kan dashboardet ikke hente data fra kontoen, selvom nøglerne er rigtige.")
-            return 1
-        say("Seller API-adgang: " + ("OK (isEligible: true)." if isinstance(r, dict) and r.get("isEligible") is True else json.dumps(r, ensure_ascii=False)[:200]))
-    except Exception as e:
-        say(f"OBS: kunne ikke læse API-adgangen ({type(e).__name__}). Login virker, så det er sandsynligvis i orden.")
-    try:
-        d = c.list_seller_orders("Completed", 5) or {}
-        say(f"Ordre-opslag virker ({len(d.get('results') or [])} nyeste gennemførte ordrer fundet).")
-    except Exception as e:
-        say(f"OBS: ordre-opslaget gav en fejl ({type(e).__name__}).")
+
+    def attempt(fn):
+        """(ok, result, why) - a failed call never stops the check, we report what each one did."""
+        try:
+            return True, fn(), ""
+        except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            return False, None, f"HTTP {code}" if code else type(e).__name__
+
+    ok_e, flag, _ = attempt(c.seller_api_eligibility)
+    if ok_e and isinstance(flag, dict) and "isEligible" in flag:
+        say(f"Eldorados svar om Seller API-adgang: isEligible = {str(flag['isEligible']).lower()} (kun til information - de rigtige opslag herunder afgør det)")
+    ok_o, orders, why_o = attempt(lambda: c.list_seller_orders("Completed", 5))
+    ok_f, offers, why_f = attempt(lambda: c.request("GET", "/api/flexibleOffers/me/search",
+                                                   params={"offerState": "Active", "category": "Account", "pageIndex": 1, "pageSize": 1}))
+    say("Ordre-opslag:  " + (f"virker ({len((orders or {}).get('results') or [])} nyeste gennemførte ordrer fundet)" if ok_o else f"FEJL ({why_o})"))
+    say("Offer-opslag:  " + ("virker" if ok_f else f"FEJL ({why_f})"))
+    if not (ok_o and ok_f):
+        denied = "403" in why_o + why_f or "401" in why_o + why_f
+        if denied:
+            say("FEJL: Eldorado afviser opslagene. Kontoen har ikke adgang til Seller API med de nøgler.")
+            say("Tjek at nøglerne er lavet på den nye konto (Dashboard -> Seller API), og at de ikke er udløbet.")
+            say("Hjælper det ikke, så kontakt Eldorado support (https://www.eldorado.gg/contact-us) og vis dem teksten ovenfor.")
+        else:
+            say("FEJL: kunne ikke gennemføre opslagene (se ovenfor). Tjek internettet og prøv igen.")
+        return 1
     say(f"Butiksnavn i Discord-beskeder: {env.get('SHOP_NAME') or '(ikke sat)'}   <- ret SHOP_NAME i .env, hvis det er en anden butik")
     say("Nu kan du køre opdater.bat.")
     return 0
