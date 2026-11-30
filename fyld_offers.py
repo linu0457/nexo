@@ -5,7 +5,7 @@ info vaelges automatisk ud fra titlen: "1 year" / "12 months" bruger info_1ar.tx
 bruger info_2ar.txt. Keys tages fra keys.txt (og keys_inbox.txt) - de samme som restock bruger - og flyttes til
 keys_used.txt naar de er lagt op.
 
-Samme maade som offer.py: en key ad gangen til /secretDetails (Scroll Down i felterne + Additional info). Afviser Eldorado
+Samme maade som offer.py: en key ad gangen til /secretDetails (keyen i foerste felt, Login, "Scroll Down" i de andre + Additional info). Afviser Eldorado
 keys (graensen for hvor mange der kan lægges op ad gangen), holder den pause i 5 minutter og proever igen med de keys der er tilbage.
 Efter hvert offer laeses lageret tilbage: gik det ikke op med antallet af keys, stopper alt (saa der ikke bruges flere keys forgæves).
 """
@@ -111,8 +111,8 @@ def make_plan(client, ids, n, info_mode="auto", keys_left=None, loader=None):
         if text is None:
             it.update(status="skip", reason="nofile", msg=fname)
             continue
-        if O.PLACEHOLDER not in text:
-            it.update(status="skip", reason="noplaceholder", msg=fname)
+        if not text.strip():
+            it.update(status="skip", reason="nofile", msg=fname)
             continue
         length = len(O.tidy_info(text).replace(O.PLACEHOLDER, "X" * 25))
         if length > O.MAX_INFO:

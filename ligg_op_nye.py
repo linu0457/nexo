@@ -107,9 +107,6 @@ def main():
         if not info:
             print(f"Additional info til '{j['name']}' mangler i scriptet.")
             return
-        if O.PLACEHOLDER not in info:
-            print(f"Additional info til '{j['name']}' mangler {O.PLACEHOLDER} der hvor keyen skal staa.")
-            return
         plan.append([j, o, st, info])
 
     keys = read_all_keys()

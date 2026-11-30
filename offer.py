@@ -1,9 +1,10 @@
 """Adds accounts to an offer you ALREADY have on Eldorado (like "+ Add additional account").
 
 Every key in keys.txt (one per line) is added as one extra account to your existing
-offer (the one with "netflix" and "12 month" in the title). Login, Password and all other required
-fields are filled with "Scroll Down"  The text of additional_info.txt is used as Additional info,
-with {KEY} replaced by the key. The changes are REAL and visible on Eldorado immediately.
+offer (the one with "netflix" and "12 month" in the title). The key is put in the FIRST field (Login); Password
+and all other required fields are filled with "Scroll Down". The text of additional_info.txt is used as Additional
+info ({KEY} in it, if you still have it there, is replaced by the key). The changes are REAL and visible on Eldorado
+immediately.
 
   py offer.py          -> preview only (nothing is changed)
   py offer.py test     -> add ONLY the first key
@@ -107,13 +108,13 @@ def read_keys():
 
 def read_info():
     text = INFO_FILE.read_text(encoding="utf-8").rstrip() if INFO_FILE.exists() else ""
-    if PLACEHOLDER not in text:
-        raise SystemExit(f"additional_info.txt is missing, or does not contain {PLACEHOLDER} where the key must go.")
+    if not text.strip():
+        raise SystemExit(f"{INFO_FILE.name} is missing or empty (Eldorado needs an Additional info text).")
     return text
 
 
 PAUSE_ON_ERROR = 300   # seconds to wait when Eldorado refuses keys (limit per round)
-FILL = "Scroll Down"   # shown in the username/password/email/MFA fields (the real key is in Additional info)
+FILL = "Scroll Down"   # shown in the password/email/MFA fields (the key itself is in the first field, Login)
 
 
 MAX_INFO = 1000   # Eldorado: Additional info may be at most 1000 characters
@@ -138,8 +139,10 @@ def check_info_length(info, key="XXXX-XXXX-XXXX-XXXX-X"):
 
 
 def account_body(info, key, fill=FILL):
+    """One account slot: the KEY is the first field (Login); the other fields hold the filler.
+    {KEY} in the Additional info text is still replaced if you have it there, but it is not needed."""
     return {"structuredDetails": {
-        "accountDetails": {"accountLogin": fill, "accountPassword": fill},
+        "accountDetails": {"accountLogin": key, "accountPassword": fill},
         "emailDetails": {"emailProviderUrl": fill, "emailLogin": fill, "emailPassword": fill},
         "mfaDetails": {"mfaLogin": fill, "mfaPassword": fill},
         "additionalInfo": tidy_info(info).replace(PLACEHOLDER, key),
@@ -312,8 +315,8 @@ def load_info_named(name):
     if f is None:
         return None, f"{name} was not found"
     text = f.read_text(encoding="utf-8").rstrip()
-    if PLACEHOLDER not in text:
-        return None, f"{name} has no {PLACEHOLDER} where the key must go"
+    if not text.strip():
+        return None, f"{name} is empty"
     try:
         check_info_length(text)
     except SystemExit:

@@ -4716,7 +4716,7 @@ select option,select optgroup{background-color:Canvas;color:CanvasText}
   <div class="crform" style="margin-top:12px">
    <label><span>Additional info text</span><select id="cr-info"><option value="auto">Automatic (from the new title)</option><option value="1ar">The 1 year text</option><option value="2ar">The 2 years text</option></select></label>
   </div>
-  <div class="muted" style="font-size:12.5px;margin-top:10px">The find texts are swapped in the title and in the description (empty rows are ignored). The title must contain at least one of them. Everything else (price, pictures, settings) is identical. Each copy gets 1 key in the first account slot ("Scroll Down" + the Additional info text) and is created on pause.</div>
+  <div class="muted" style="font-size:12.5px;margin-top:10px">The find texts are swapped in the title and in the description (empty rows are ignored). The title must contain at least one of them. Everything else (price, pictures, settings) is identical. Each copy gets 1 key in the first account slot (the key goes in the first field, "Scroll Down" in the others, plus the Additional info text) and is created on pause.</div>
   <div class="crwarn" id="cr-warn" hidden></div>
   <div class="row" style="margin-top:12px"><button class="btn on" id="cr-gopreview" type="button">Preview</button></div></div>
  <div class="panel" id="cr-prev" style="margin-top:14px" hidden></div>
@@ -4737,7 +4737,7 @@ select option,select optgroup{background-color:Canvas;color:CanvasText}
   </div>
   <div class="chips" style="margin-top:10px"><button class="chip" type="button" data-flq="1">1</button><button class="chip" type="button" data-flq="5">5</button><button class="chip" type="button" data-flq="10">10</button><button class="chip" type="button" data-flq="25">25</button><button class="chip" type="button" data-flq="50">50</button></div>
   <div id="fl-calc" style="margin-top:12px"></div>
-  <div class="muted" style="font-size:12.5px;margin-top:10px">Every chosen offer gets this many keys, one account slot per key ("Scroll Down" + the Additional info text). The keys are taken from the key list, the same one the auto restock uses.</div>
+  <div class="muted" style="font-size:12.5px;margin-top:10px">Every chosen offer gets this many keys, one account slot per key (the key goes in the first field, "Scroll Down" in the others, plus the Additional info text). The keys are taken from the key list, the same one the auto restock uses.</div>
   <div class="crwarn" id="fl-warn" hidden></div>
   <div class="row" style="margin-top:12px"><button class="btn on" id="fl-gopreview" type="button">Preview</button></div></div>
  <div class="panel" id="fl-prev" style="margin-top:14px" hidden></div>
@@ -5508,14 +5508,14 @@ const DA={
 "Automatic (from the new title)": "Automatisk (ud fra den nye titel)",
 "The 1 year text": "Teksten til 1 år",
 "The 2 years text": "Teksten til 2 år",
-"The find texts are swapped in the title and in the description (empty rows are ignored). The title must contain at least one of them. Everything else (price, pictures, settings) is identical. Each copy gets 1 key in the first account slot (\"Scroll Down\" + the Additional info text) and is created on pause.": "Find-teksterne bliver skiftet ud i titlen og i beskrivelsen (tomme rækker ignoreres). Titlen skal indeholde mindst én af dem. Alt andet (pris, billeder, indstillinger) er identisk. Hver kopi får 1 key i første account-slot (\"Scroll Down\" + teksten i Additional info) og bliver oprettet på pause.",
+"The find texts are swapped in the title and in the description (empty rows are ignored). The title must contain at least one of them. Everything else (price, pictures, settings) is identical. Each copy gets 1 key in the first account slot (the key goes in the first field, \"Scroll Down\" in the others, plus the Additional info text) and is created on pause.": "Find-teksterne bliver skiftet ud i titlen og i beskrivelsen (tomme rækker ignoreres). Titlen skal indeholde mindst én af dem. Alt andet (pris, billeder, indstillinger) er identisk. Hver kopi får 1 key i første account-slot (keyen kommer i første felt, \"Scroll Down\" i de andre, plus teksten i Additional info) og bliver oprettet på pause.",
 "Preview": "Forhåndsvisning",
 "Made here": "Lavet her",
 "Nothing made yet.": "Intet lavet endnu.",
 "Could not read your offers from Eldorado": "Kunne ikke læse dine tilbud fra Eldorado",
 "The file": "Filen",
 "was not found.": "blev ikke fundet.",
-"has no {KEY} where the key must go.": "har ikke {KEY} der, hvor keyen skal stå.",
+"is empty.": "er tom.",
 "selected": "valgt",
 "No offers found.": "Ingen tilbud fundet.",
 "Live": "Live",
@@ -5588,7 +5588,7 @@ const DA={
 "2. How many keys in each?": "2. Hvor mange keys i hver?",
 "Keys in each offer": "Keys i hvert tilbud",
 "Automatic (from the title)": "Automatisk (ud fra titlen)",
-"Every chosen offer gets this many keys, one account slot per key (\"Scroll Down\" + the Additional info text). The keys are taken from the key list, the same one the auto restock uses.": "Hvert valgt tilbud får så mange keys, ét account-slot pr. key (\"Scroll Down\" + teksten i Additional info). Keysene tages fra key-listen, den samme som auto restock bruger.",
+"Every chosen offer gets this many keys, one account slot per key (the key goes in the first field, \"Scroll Down\" in the others, plus the Additional info text). The keys are taken from the key list, the same one the auto restock uses.": "Hvert valgt tilbud får så mange keys, ét account-slot pr. key (keyen kommer i første felt, \"Scroll Down\" i de andre, plus teksten i Additional info). Keysene tages fra key-listen, den samme som auto restock bruger.",
 "1 year": "1 år",
 "2 years": "2 år",
 "Unknown": "Ukendt",
@@ -8145,7 +8145,7 @@ async function loadCreate(){
 }
 function crWarn(){
  const miss=[];for(const k of ["1ar","2ar"]){const i=CR.info[k];if(!i)continue;
-  if(!i.found)miss.push(t("The file")+" "+i.file+" "+t("was not found."));else if(!i.ok)miss.push(i.file+" "+t("has no {KEY} where the key must go."));}
+  if(!i.found)miss.push(t("The file")+" "+i.file+" "+t("was not found."));else if(!i.ok)miss.push(i.file+" "+t("is empty."));}
  const w=$("cr-warn");w.hidden=!miss.length;w.innerHTML=miss.map(esc).join("<br>");
 }
 function crDraw(){
@@ -8288,7 +8288,7 @@ async function loadFill(){
 }
 function flWarn(){
  const miss=[];for(const k of ["1ar","2ar"]){const i=FL.info[k];if(!i)continue;
-  if(!i.found)miss.push(t("The file")+" "+i.file+" "+t("was not found."));else if(!i.ok)miss.push(i.file+" "+t("has no {KEY} where the key must go."));}
+  if(!i.found)miss.push(t("The file")+" "+i.file+" "+t("was not found."));else if(!i.ok)miss.push(i.file+" "+t("is empty."));}
  const w=$("fl-warn");w.hidden=!miss.length;w.innerHTML=miss.map(esc).join("<br>");
 }
 function flCalc(){
@@ -8428,7 +8428,7 @@ function rsHint(o){
  if(!k)return `<span class="crwhy">${esc(t(RS_WHY.nokind))}</span>`;
  const i=RS.info[k];
  if(i&&!i.found)return `<span class="crwhy">${esc(t("The file")+" "+i.file+" "+t("was not found."))}</span>`;
- if(i&&!i.ok)return `<span class="crwhy">${esc(i.file+" "+t("has no {KEY} where the key must go."))}</span>`;
+ if(i&&!i.ok)return `<span class="crwhy">${esc(i.file+" "+t("is empty."))}</span>`;
  return `<span class="muted crsmall">${esc(t("Additional info"))}: ${esc(i?i.file:"")}</span>`;
 }
 function rsRow(o){

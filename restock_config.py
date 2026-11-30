@@ -109,8 +109,8 @@ def info_for(mode, title, loader=None):
     text, fname = loader(kind)
     if text is None:
         return kind, fname, "nofile"
-    if O.PLACEHOLDER not in text:
-        return kind, fname, "noplaceholder"
+    if not text.strip():
+        return kind, fname, "nofile"
     if len(O.tidy_info(text).replace(O.PLACEHOLDER, "X" * 25)) > O.MAX_INFO:
         return kind, fname, "toolong"
     return kind, fname, ""
@@ -158,7 +158,7 @@ def info_status(loader=None):
     out = {}
     for k in ("1ar", "2ar", "default"):
         text, name = (loader or C.info_text)(k)
-        out[k] = {"file": name, "found": text is not None, "ok": bool(text) and O.PLACEHOLDER in text}
+        out[k] = {"file": name, "found": text is not None, "ok": bool(text and text.strip())}
     return out
 
 

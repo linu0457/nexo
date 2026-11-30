@@ -57,8 +57,8 @@ def run(client, offers, n, kun_se):
     plan = []
     for o, st in offers:
         info, src = info_for(title_of(o))
-        if O.PLACEHOLDER not in info:
-            print(f"{src} mangler {O.PLACEHOLDER} der hvor keyen skal staa.")
+        if not info.strip():
+            print(f"{src} er tom.")
             return False
         plan.append([o, st, info, src])
 

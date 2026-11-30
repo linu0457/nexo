@@ -2,7 +2,7 @@
 og kan ogsaa koeres fra kommandolinjen.
 
 Dashboardet (hovedvejen):  Find/skift-ord i titel og beskrivelse (fx "1 year, 12 months" -> "2 Years"), 1 key i foerste
-account-slot (Scroll Down + Additional info for 1 aar / 2 aar) og alle nye offers staar paa PAUSE.
+account-slot (keyen i foerste felt, Login + Additional info for 1 aar / 2 aar) og alle nye offers staar paa PAUSE.
 
 Kommandolinjen (kopierer uden keys):
   py opret_offer.py                               -> viser dine offers med numre og spoerger hvilket du vil kopiere
@@ -224,7 +224,7 @@ def info_status(loader=None):
     out = {}
     for k in ("1ar", "2ar"):
         text, name = (loader or info_text)(k)
-        out[k] = {"file": name, "found": text is not None, "ok": bool(text) and O.PLACEHOLDER in text}
+        out[k] = {"file": name, "found": text is not None, "ok": bool(text and text.strip())}
     return out
 
 
@@ -434,8 +434,8 @@ def make_plan(client, ids, rules, info_mode="auto", keys_left=None, loader=None)
         if text is None:
             it.update(status="skip", reason="nofile", msg=fname)
             continue
-        if O.PLACEHOLDER not in text:
-            it.update(status="skip", reason="noplaceholder", msg=fname)
+        if not text.strip():
+            it.update(status="skip", reason="nofile", msg=fname)
             continue
         n = len(O.tidy_info(text).replace(O.PLACEHOLDER, "X" * 25))
         if n > O.MAX_INFO:
