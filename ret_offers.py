@@ -6,6 +6,9 @@ som Auto restock og Fyld op bruger). Det er de samme konti og de samme keys - ku
   py ret_offers.py --se           -> viser kun hvad der ville blive rettet (aendrer ingenting)
   py ret_offers.py --test         -> retter kun den FOERSTE konto der skal rettes (til at proeve foerst)
   py ret_offers.py --gendan       -> saetter kontoerne tilbage fra den nyeste sikkerhedskopi (eller  --gendan FIL)
+  py ret_offers.py --link         -> skifter KUN det gamle link (elitekeys.site/s/nexoshop -> epixkeys.site/s/redeem) i Additional info
+                                     paa ALLE kontoer paa ALLE dine offers (1 aar, 2 aar, alle). Intet andet roeres: Login, keyen,
+                                     adgangskode og resten af teksten bliver som de er.   (kan kombineres med --se, --test, --id)
   Valg:  --id OFFER-ID  (kun det ene offer)    --ja  (spoerg ikke)
 
 Foer noget aendres, gemmes de gamle oplysninger i mappen ret_offers_backup (indeholder keys - ligger kun paa VPS'en, aldrig paa GitHub).
@@ -26,6 +29,7 @@ import opret_offer as C
 import restock_config as R
 from eldorado_client import EldoradoClient
 from ligg_op_nye import all_offers, title_of
+from ret_tekst import NEW_LINK, OLD_LINK_RE, fix_link
 
 HERE = Path(__file__).resolve().parent
 BACKUP_DIR = HERE / "ret_offers_backup"
@@ -129,7 +133,67 @@ def collect(client, only_id=None, say=print):
     return offers, jobs
 
 
+def link_line(text):
+    """The first line of the text that holds one of the two links (for the example)."""
+    for line in (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if "elitekeys" in line.lower() or "epixkeys" in line.lower():
+            return line.strip()
+    return ""
+
+
+def plan_link(slot):
+    """-> (status, new_structured_details, key, why).  Only the old link in Additional info is replaced; every other field is
+    sent back exactly as it was read (an empty field gets 'Scroll Down', because Eldorado wants all fields filled)."""
+    sd = slot.get("structuredDetails")
+    if not isinstance(sd, dict) or not slot.get("id"):
+        return "skip", None, None, "gammelt format uden felter"
+    old_info = sd.get("additionalInfo") or ""
+    new_info, status, _n = fix_link(old_info)
+    if status == "already":
+        return "same", None, None, ""
+    if status == "missing":
+        return "skip", None, None, "intet link i teksten"
+    ad, em, mf = (sd.get(k) if isinstance(sd.get(k), dict) else {} for k in ("accountDetails", "emailDetails", "mfaDetails"))
+    login = ad.get("accountLogin") or O.FILL
+    new = {"accountDetails": {"accountLogin": login, "accountPassword": ad.get("accountPassword") or O.FILL},
+           "emailDetails": {k: (em.get(k) or O.FILL) for k in ("emailProviderUrl", "emailLogin", "emailPassword")},
+           "mfaDetails": {k: (mf.get(k) or O.FILL) for k in ("mfaLogin", "mfaPassword")},
+           "additionalInfo": new_info}
+    return "change", new, login, ""
+
+
+def collect_link(client, only_id=None, say=print):
+    """Reads every offer (all kinds, all states) and its accounts. Returns (offers, jobs) like collect(). Changes nothing."""
+    offers, jobs = [], []
+    for o, state in all_offers(client):
+        oid, title = o.get("id"), title_of(o)
+        if only_id and oid != only_id:
+            continue
+        rep = {"id": oid, "title": title, "state": state, "slots": 0, "change": 0, "same": 0, "skip": {}, "problem": "", "info_file": ""}
+        offers.append(rep)
+        try:
+            slots = get_slots(client, oid)
+        except requests.HTTPError as e:
+            code = e.response.status_code if e.response is not None else "?"
+            rep["problem"] = ("API-noeglerne maa ikke se kontoernes oplysninger (403)" if code == 403
+                              else f"kunne ikke laese kontoerne (fejl {code})")
+            continue
+        rep["slots"] = len(slots)
+        for s in slots:
+            status, new, key, why = plan_link(s)
+            if status == "change":
+                rep["change"] += 1
+                jobs.append({"offer": oid, "title": title, "slot": s["id"], "key": key, "old": s.get("structuredDetails"),
+                             "new": new, "info_file": "", "link": True})
+            elif status == "same":
+                rep["same"] += 1
+            else:
+                rep["skip"][why] = rep["skip"].get(why, 0) + 1
+    return offers, jobs
+
+
 def print_plan(offers, jobs, say=print):
+    link = bool(jobs) and all(j.get("link") for j in jobs)
     say("")
     empty = 0
     for r in offers:
@@ -141,11 +205,18 @@ def print_plan(offers, jobs, say=print):
             say(f"  {head}\n      springes over: {r['problem']}")
             continue
         extra = "".join(f", springes over {n}: {w}" for w, n in r["skip"].items())
-        say(f"  {head}\n      {r['slots']} konti: {r['change']} skal rettes, {r['same']} er allerede rettet{extra}   (tekst: {r['info_file']})")
+        tail = f"   (tekst: {r['info_file']})" if r.get("info_file") else ""
+        say(f"  {head}\n      {r['slots']} konti: {r['change']} skal rettes, {r['same']} er allerede rettet{extra}{tail}")
     if empty:
         say(f"  ({empty} offer(s) uden konti, de er sprunget over)")
     say(f"\nI ALT: {len(jobs)} konti skal rettes.")
-    if jobs:
+    if jobs and link:
+        j = jobs[0]
+        say("\nEt eksempel (foerste konto) - kun linjen med linket aendres:")
+        say(f"   Link  foer: {asc(link_line(j['old'].get('additionalInfo')), 90)!r}")
+        say(f"   Link efter: {asc(link_line(j['new']['additionalInfo']), 90)!r}")
+        say("   Login, key og adgangskode bliver som de er.")
+    elif jobs:
         j = jobs[0]
         say("\nEt eksempel (foerste konto):")
         say(f"   Login  foer: {asc((j['old'].get('accountDetails') or {}).get('accountLogin'))!r}   efter: {j['key']!r}")
@@ -155,12 +226,13 @@ def print_plan(offers, jobs, say=print):
 
 def save_backup(jobs):
     BACKUP_DIR.mkdir(exist_ok=True)
-    path = BACKUP_DIR / f"ret_offers-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    stamp = time.strftime("%Y%m%d-%H%M%S")
     n = 1
+    path = BACKUP_DIR / f"ret_offers-{stamp}-{n:02d}.json"      # the counter keeps two backups in one second in the right order
     while path.exists():
         n += 1
-        path = BACKUP_DIR / f"ret_offers-{time.strftime('%Y%m%d-%H%M%S')}-{n}.json"
-    data = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "slots": [
+        path = BACKUP_DIR / f"ret_offers-{stamp}-{n:02d}.json"
+    data = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "link" if jobs and all(j.get("link") for j in jobs) else "ret", "slots": [
         {"offer": j["offer"], "title": j["title"], "slot": j["slot"], "details": j["old"]} for j in jobs]}
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -230,7 +302,7 @@ def apply(client, jobs, say=print):
 
 
 def verify(client, jobs, say=print):
-    """Reads the accounts back and counts how many now have the key in Login and the new text."""
+    """Reads the accounts back and counts how many now have the key in Login and the new text (link mode: the new link)."""
     want = {}
     for j in jobs:
         want.setdefault(j["offer"], {})[j["slot"]] = j
@@ -246,7 +318,12 @@ def verify(client, jobs, say=print):
                 continue
             total += 1
             sd = s.get("structuredDetails") or {}
-            if (sd.get("accountDetails") or {}).get("accountLogin") == j["key"] and O.tidy_info(sd.get("additionalInfo") or "") == j["new"]["additionalInfo"]:
+            login = (sd.get("accountDetails") or {}).get("accountLogin")
+            info = sd.get("additionalInfo") or ""
+            if j.get("link"):
+                if login == j["key"] and NEW_LINK in info and not OLD_LINK_RE.search(info):
+                    good += 1
+            elif login == j["key"] and O.tidy_info(info) == j["new"]["additionalInfo"]:
                 good += 1
     return good, total
 
@@ -256,6 +333,19 @@ def newest_backup():
     return files[-1] if files else None
 
 
+def complete(details):
+    """The old details with every field present (a missing/empty one gets 'Scroll Down'), as the PUT wants them."""
+    d = details if isinstance(details, dict) else {}
+    out = {}
+    for grp, names in (("accountDetails", ("accountLogin", "accountPassword")),
+                       ("emailDetails", ("emailProviderUrl", "emailLogin", "emailPassword")),
+                       ("mfaDetails", ("mfaLogin", "mfaPassword"))):
+        g = d.get(grp) if isinstance(d.get(grp), dict) else {}
+        out[grp] = {n: (g.get(n) or O.FILL) for n in names}
+    out["additionalInfo"] = d.get("additionalInfo") or ""
+    return out
+
+
 def restore(client, path, ask=True, say=print):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -263,7 +353,8 @@ def restore(client, path, ask=True, say=print):
     except (OSError, ValueError, KeyError, TypeError):
         say(f"Kan ikke laese sikkerhedskopien {path}.")
         return 1
-    say(f"Sikkerhedskopi: {path}  ({data.get('time', '?')}, {len(items)} konti)")
+    kind = "kun link-rettelse" if data.get("mode") == "link" else "key i Login + tekst"
+    say(f"Sikkerhedskopi: {path}  ({data.get('time', '?')}, {len(items)} konti, {kind})")
     if ask:
         try:
             ans = input("Skriv GENDAN og tryk Enter for at saette dem tilbage: ").strip()
@@ -274,7 +365,7 @@ def restore(client, path, ask=True, say=print):
             return 1
     ok = gone = fail = 0
     for n, it in enumerate(items, 1):
-        status, out = put_slot(client, it["offer"], it["slot"], it["details"], say)
+        status, out = put_slot(client, it["offer"], it["slot"], complete(it["details"]), say)
         if status == "ok":
             ok += 1
         elif status == "gone":
@@ -296,6 +387,7 @@ def main(argv=None, client=None):
     ap = argparse.ArgumentParser(description="Ret de konti der allerede ligger oppe (key i Login + ny Additional info).")
     ap.add_argument("--se", action="store_true", help="vis kun hvad der ville blive rettet")
     ap.add_argument("--test", action="store_true", help="ret kun den foerste konto")
+    ap.add_argument("--link", action="store_true", help="skift kun det gamle link til det nye paa alle konti")
     ap.add_argument("--gendan", nargs="?", const="", default=None, metavar="FIL", help="saet tilbage fra en sikkerhedskopi")
     ap.add_argument("--id", default="", help="kun dette offer")
     ap.add_argument("--ja", action="store_true", help="spoerg ikke")
@@ -311,7 +403,7 @@ def main(argv=None, client=None):
 
     print("Laeser dine offers og deres konti fra Eldorado (der aendres intet endnu) ...")
     try:
-        offers, jobs = collect(client, a.id.strip() or None)
+        offers, jobs = (collect_link if a.link else collect)(client, a.id.strip() or None)
     except requests.RequestException as e:
         print(f"Kunne ikke laese fra Eldorado: {type(e).__name__}. Intet er aendret.")
         return 1
@@ -339,7 +431,8 @@ def main(argv=None, client=None):
     good, total = verify(client, [j for j in jobs])
     print(f"\nRettet: {res['ok']} konti" + (f", {res['gone']} fandtes ikke laengere (solgt undervejs)" if res["gone"] else "")
           + (f", {res['fail']} fejlede" if res["fail"] else "") + ".")
-    print(f"Kontrolleret ved at laese dem tilbage fra Eldorado: {good} af {total} har nu keyen i Login og den nye tekst.")
+    print(f"Kontrolleret ved at laese dem tilbage fra Eldorado: {good} af {total} har nu " +
+          ("det nye link (og samme Login som foer)." if a.link else "keyen i Login og den nye tekst."))
     for line in res["bad"][:10]:
         print("   FEJL: " + line)
     if res["stopped"]:
