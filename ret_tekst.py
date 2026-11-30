@@ -1,13 +1,14 @@
-"""Retter FOERSTE linje i Additional info-teksterne paa VPS'en (additional_info.txt, info_1ar.txt, info_2ar.txt - kun dem
-der findes i mappen), saa den gamle lovning om en bedre garanti for en anmeldelse bliver til:
+"""Retter linjen med den gamle anmeldelses-lovning i Additional info-teksterne paa VPS'en (additional_info.txt, info_1ar.txt,
+info_2ar.txt - kun dem der findes i mappen), saa den bliver til:
 
     If you are satisfied, please mark your order as received and leave a review
 
   py ret_tekst.py        -> retter filerne (gemmer foerst en kopi af hver i mappen tekst_backup)
   py ret_tekst.py --se   -> viser kun hvad der ville blive rettet (aendrer ingenting)
 
-Kun foerste linje roeres, og kun hvis den indeholder "good review". Er den allerede rettet, eller er foerste linje noget andet,
-sker der ingenting med den fil. Resten af teksten, linjeskift og tegnsaet bliver som de er.
+Kun den ENE linje der indeholder "good review" (fx "If you leave a good review ...") roeres, uanset hvor i teksten den staar.
+Findes den ikke, eller er den allerede rettet, sker der ingenting med den fil. Resten af teksten, linjeskift og tegnsaet
+bliver som de er.
 Nye keys faar den nye tekst. Konti der allerede ligger oppe paa Eldorado beholder den gamle (det kan ikke aendres bagefter).
 """
 import shutil
@@ -23,21 +24,16 @@ BACKUP_DIR = "tekst_backup"
 
 
 def fix_text(text):
-    """(new_text, status, old_first_line). status: changed | already | other | empty. Only the first non-empty line is looked at."""
-    pos = 0
-    while pos < len(text):
-        end = text.find("\n", pos)
-        end = len(text) if end < 0 else end
-        line = text[pos:end]
+    """(new_text, status, old_line). status: changed | already | missing. Only the FIRST line with 'good review' is changed."""
+    lines = text.split("\n")
+    if any(l.rstrip("\r").strip() == NEW for l in lines):
+        return text, "already", NEW
+    for i, line in enumerate(lines):
         core = line.rstrip("\r")
-        if core.strip():
-            if core.strip() == NEW:
-                return text, "already", core.strip()
-            if OLD_WORD in core.lower():
-                return text[:pos] + NEW + line[len(core):] + text[end:], "changed", core.strip()
-            return text, "other", core.strip()
-        pos = end + 1
-    return text, "empty", ""
+        if OLD_WORD in core.lower() and len(core) <= 300:
+            lines[i] = NEW + line[len(core):]
+            return "\n".join(lines), "changed", core.strip()
+    return text, "missing", ""
 
 
 def main(argv):
@@ -61,12 +57,10 @@ def main(argv):
         new, status, first = fix_text(text)
         if status == "already":
             print(f"{name}: allerede rettet.")
-        elif status == "other":
-            print(f"{name}: foerste linje er '{first[:70]}' - den indeholder ikke 'good review', saa jeg roerer den ikke.")
-        elif status == "empty":
-            print(f"{name}: filen er tom - roert ikke.")
+        elif status == "missing":
+            print(f"{name}: jeg fandt ingen linje med 'good review' - roert ikke.")
         else:
-            print(f"{name}: foerste linje '{first[:70]}' bliver til '{NEW}'" + ("   (kun se, ikke gemt)" if only_look else ""))
+            print(f"{name}: linjen '{first[:70]}' bliver til '{NEW}'" + ("   (kun se, ikke gemt)" if only_look else ""))
             if not only_look:
                 bdir = HERE / BACKUP_DIR
                 bdir.mkdir(exist_ok=True)
