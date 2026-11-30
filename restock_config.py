@@ -111,7 +111,7 @@ def info_for(mode, title, loader=None):
         return kind, fname, "nofile"
     if not text.strip():
         return kind, fname, "nofile"
-    if len(O.tidy_info(text).replace(O.PLACEHOLDER, "X" * 25)) > O.MAX_INFO:
+    if len(O.final_info(text)) > O.MAX_INFO:
         return kind, fname, "toolong"
     return kind, fname, ""
 

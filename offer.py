@@ -3,7 +3,7 @@
 Every key in keys.txt (one per line) is added as one extra account to your existing
 offer (the one with "netflix" and "12 month" in the title). The key is put in the FIRST field (Login); Password
 and all other required fields are filled with "Scroll Down". The text of additional_info.txt is used as Additional
-info ({KEY} in it, if you still have it there, is replaced by the key). The changes are REAL and visible on Eldorado
+info (the key is not put in it: a {KEY} line in an old text is left out). The changes are REAL and visible on Eldorado
 immediately.
 
   py offer.py          -> preview only (nothing is changed)
@@ -129,10 +129,33 @@ def tidy_info(text):
     return text.strip()
 
 
-def check_info_length(info, key="XXXX-XXXX-XXXX-XXXX-X"):
-    n = len(tidy_info(info).replace(PLACEHOLDER, key))
+def strip_key_block(text):
+    """The key is in the Login field, never in Additional info. An old text that still has {KEY} in it loses that line,
+    and a short heading right above it that mentions the key (like "Your Key"), so no empty heading is left behind."""
+    if PLACEHOLDER not in text:
+        return text
+    out = []
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if PLACEHOLDER in line:
+            j = len(out) - 1
+            while j >= 0 and not out[j].strip():
+                j -= 1
+            if j >= 0 and len(out[j].strip()) <= 40 and "key" in out[j].lower():
+                out = out[:j]
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def final_info(text):
+    """The Additional info text exactly as it is sent to Eldorado."""
+    return tidy_info(strip_key_block(text))
+
+
+def check_info_length(info, key=None):
+    n = len(final_info(info))
     if n > MAX_INFO:
-        raise SystemExit(f"STOPPED: additional_info.txt is too long. With a key in it the text is {n} characters, but "
+        raise SystemExit(f"STOPPED: additional_info.txt is too long. The text is {n} characters, but "
                          f"Eldorado allows at most {MAX_INFO}. Shorten additional_info.txt by at least {n - MAX_INFO} "
                          f"characters (or remove blank lines) and start again.")
     return n
@@ -140,12 +163,12 @@ def check_info_length(info, key="XXXX-XXXX-XXXX-XXXX-X"):
 
 def account_body(info, key, fill=FILL):
     """One account slot: the KEY is the first field (Login); the other fields hold the filler.
-    {KEY} in the Additional info text is still replaced if you have it there, but it is not needed."""
+    The key is NOT put in Additional info (a {KEY} line in an old text is left out)."""
     return {"structuredDetails": {
         "accountDetails": {"accountLogin": key, "accountPassword": fill},
         "emailDetails": {"emailProviderUrl": fill, "emailLogin": fill, "emailPassword": fill},
         "mfaDetails": {"mfaLogin": fill, "mfaPassword": fill},
-        "additionalInfo": tidy_info(info).replace(PLACEHOLDER, key),
+        "additionalInfo": final_info(info),
     }}
 
 
@@ -526,7 +549,8 @@ def main():
 
     if a.mode == "preview":
         print("\nPREVIEW ONLY - nothing was changed. Run  py offer.py test  to add the first key.")
-        print(f"\nAdditional info of account 1 (key: {keys[0]}):\n{'-' * 30}\n{info.replace(PLACEHOLDER, keys[0])}\n{'-' * 30}")
+        print(f"\nAccount 1: Login = {keys[0]}  (Password and the other fields: {FILL})")
+        print(f"Additional info of account 1:\n{'-' * 30}\n{final_info(info)}\n{'-' * 30}")
         return
 
     done, _ = add_keys(client, offer_id, info, keys)

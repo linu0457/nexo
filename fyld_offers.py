@@ -114,7 +114,7 @@ def make_plan(client, ids, n, info_mode="auto", keys_left=None, loader=None):
         if not text.strip():
             it.update(status="skip", reason="nofile", msg=fname)
             continue
-        length = len(O.tidy_info(text).replace(O.PLACEHOLDER, "X" * 25))
+        length = len(O.final_info(text))
         if length > O.MAX_INFO:
             it.update(status="skip", reason="toolong", msg=f"{fname}: {length}/{O.MAX_INFO}")
             continue
