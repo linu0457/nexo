@@ -1,11 +1,13 @@
 @echo off
 cd /d "%~dp0"
-title Skift link paa dine offers
+title Ret link og trin 3 paa dine offers
 chcp 65001 >nul
 set "V="
 echo.
-echo === Skift det gamle link til https://epixkeys.site/s/redeem paa ALLE konti paa dine offers (1 aar og 2 aar) ===
-echo === Kun linket aendres - Login, key og resten af teksten bliver som det er ===
+echo === Ret ALLE konti paa dine offers (1 aar og 2 aar): nyt link + trin 3 "username i stedet for email" ===
+echo === Link:    https://epixkeys.site/s/redeem ===
+echo === Trin 3:  Create an Account using a username (not an email) and a password of your choice ===
+echo === Kun disse to ting aendres - Login, key og resten af teksten bliver som det er ===
 echo.
 echo   1 = Se kun hvad der ville blive rettet (aendrer intet)
 echo   2 = Ret EN konto som test (kig bagefter paa Eldorado)

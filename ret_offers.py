@@ -6,9 +6,12 @@ som Auto restock og Fyld op bruger). Det er de samme konti og de samme keys - ku
   py ret_offers.py --se           -> viser kun hvad der ville blive rettet (aendrer ingenting)
   py ret_offers.py --test         -> retter kun den FOERSTE konto der skal rettes (til at proeve foerst)
   py ret_offers.py --gendan       -> saetter kontoerne tilbage fra den nyeste sikkerhedskopi (eller  --gendan FIL)
-  py ret_offers.py --link         -> skifter KUN det gamle link (elitekeys.site/s/nexoshop -> epixkeys.site/s/redeem) i Additional info
-                                     paa ALLE kontoer paa ALLE dine offers (1 aar, 2 aar, alle). Intet andet roeres: Login, keyen,
-                                     adgangskode og resten af teksten bliver som de er.   (kan kombineres med --se, --test, --id)
+  py ret_offers.py --link         -> skifter KUN to ting i Additional info paa ALLE kontoer paa ALLE dine offers (1 aar, 2 aar, alle):
+                                       det gamle link (elitekeys.site/s/nexoshop -> epixkeys.site/s/redeem) og
+                                       trin 3 ("using your email" -> "using a username (not an email)").
+                                     Intet andet roeres: Login, keyen, adgangskode og resten af teksten bliver som de er.
+                                     Kan koeres igen og igen - konti der allerede er rettet springes over.
+                                     (kan kombineres med --se, --test, --id)
   Valg:  --id OFFER-ID  (kun det ene offer)    --ja  (spoerg ikke)
 
 Foer noget aendres, gemmes de gamle oplysninger i mappen ret_offers_backup (indeholder keys - ligger kun paa VPS'en, aldrig paa GitHub).
@@ -29,7 +32,7 @@ import opret_offer as C
 import restock_config as R
 from eldorado_client import EldoradoClient
 from ligg_op_nye import all_offers, title_of
-from ret_tekst import NEW_LINK, OLD_LINK_RE, fix_link
+from ret_tekst import FIXES, fix_all
 
 HERE = Path(__file__).resolve().parent
 BACKUP_DIR = HERE / "ret_offers_backup"
@@ -133,26 +136,26 @@ def collect(client, only_id=None, say=print):
     return offers, jobs
 
 
-def link_line(text):
-    """The first line of the text that holds one of the two links (for the example)."""
-    for line in (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if "elitekeys" in line.lower() or "epixkeys" in line.lower():
-            return line.strip()
-    return ""
+def changed_lines(old, new, most=3):
+    """[(line before, line after)] for the lines that differ (the fixes only change words inside a line)."""
+    a = (old or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    b = (new or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return [(x.strip(), y.strip()) for x, y in zip(a, b) if x != y][:most]
 
 
 def plan_link(slot):
-    """-> (status, new_structured_details, key, why).  Only the old link in Additional info is replaced; every other field is
-    sent back exactly as it was read (an empty field gets 'Scroll Down', because Eldorado wants all fields filled)."""
+    """-> (status, new_structured_details, key, why).  Only the old link and the old step 3 in Additional info are replaced; every
+    other field is sent back exactly as it was read (an empty field gets 'Scroll Down', because Eldorado wants all fields filled)."""
     sd = slot.get("structuredDetails")
     if not isinstance(sd, dict) or not slot.get("id"):
         return "skip", None, None, "gammelt format uden felter"
     old_info = sd.get("additionalInfo") or ""
-    new_info, status, _n = fix_link(old_info)
-    if status == "already":
-        return "same", None, None, ""
-    if status == "missing":
-        return "skip", None, None, "intet link i teksten"
+    new_info, report = fix_all(old_info)
+    states = [v[0] for v in report.values()]
+    if "changed" not in states:
+        if "already" in states:
+            return "same", None, None, ""
+        return "skip", None, None, "hverken det gamle link eller trin 3 i teksten"
     ad, em, mf = (sd.get(k) if isinstance(sd.get(k), dict) else {} for k in ("accountDetails", "emailDetails", "mfaDetails"))
     login = ad.get("accountLogin") or O.FILL
     new = {"accountDetails": {"accountLogin": login, "accountPassword": ad.get("accountPassword") or O.FILL},
@@ -212,9 +215,10 @@ def print_plan(offers, jobs, say=print):
     say(f"\nI ALT: {len(jobs)} konti skal rettes.")
     if jobs and link:
         j = jobs[0]
-        say("\nEt eksempel (foerste konto) - kun linjen med linket aendres:")
-        say(f"   Link  foer: {asc(link_line(j['old'].get('additionalInfo')), 90)!r}")
-        say(f"   Link efter: {asc(link_line(j['new']['additionalInfo']), 90)!r}")
+        say("\nEt eksempel (foerste konto) - kun disse linjer i teksten aendres:")
+        for before, after in changed_lines(j["old"].get("additionalInfo"), j["new"]["additionalInfo"]):
+            say(f"   Foer : {asc(before, 100)!r}")
+            say(f"   Efter: {asc(after, 100)!r}")
         say("   Login, key og adgangskode bliver som de er.")
     elif jobs:
         j = jobs[0]
@@ -321,7 +325,8 @@ def verify(client, jobs, say=print):
             login = (sd.get("accountDetails") or {}).get("accountLogin")
             info = sd.get("additionalInfo") or ""
             if j.get("link"):
-                if login == j["key"] and NEW_LINK in info and not OLD_LINK_RE.search(info):
+                if login == j["key"] and not any(old_re.search(info) for _n, old_re, _t, _l in FIXES) \
+                        and O.tidy_info(info) == O.tidy_info(j["new"]["additionalInfo"]):
                     good += 1
             elif login == j["key"] and O.tidy_info(info) == j["new"]["additionalInfo"]:
                 good += 1
@@ -353,7 +358,7 @@ def restore(client, path, ask=True, say=print):
     except (OSError, ValueError, KeyError, TypeError):
         say(f"Kan ikke laese sikkerhedskopien {path}.")
         return 1
-    kind = "kun link-rettelse" if data.get("mode") == "link" else "key i Login + tekst"
+    kind = "kun link og trin 3" if data.get("mode") == "link" else "key i Login + tekst"
     say(f"Sikkerhedskopi: {path}  ({data.get('time', '?')}, {len(items)} konti, {kind})")
     if ask:
         try:
@@ -387,7 +392,7 @@ def main(argv=None, client=None):
     ap = argparse.ArgumentParser(description="Ret de konti der allerede ligger oppe (key i Login + ny Additional info).")
     ap.add_argument("--se", action="store_true", help="vis kun hvad der ville blive rettet")
     ap.add_argument("--test", action="store_true", help="ret kun den foerste konto")
-    ap.add_argument("--link", action="store_true", help="skift kun det gamle link til det nye paa alle konti")
+    ap.add_argument("--link", action="store_true", help="skift kun det gamle link og trin 3 til den nye tekst paa alle konti")
     ap.add_argument("--gendan", nargs="?", const="", default=None, metavar="FIL", help="saet tilbage fra en sikkerhedskopi")
     ap.add_argument("--id", default="", help="kun dette offer")
     ap.add_argument("--ja", action="store_true", help="spoerg ikke")
@@ -432,7 +437,7 @@ def main(argv=None, client=None):
     print(f"\nRettet: {res['ok']} konti" + (f", {res['gone']} fandtes ikke laengere (solgt undervejs)" if res["gone"] else "")
           + (f", {res['fail']} fejlede" if res["fail"] else "") + ".")
     print(f"Kontrolleret ved at laese dem tilbage fra Eldorado: {good} af {total} har nu " +
-          ("det nye link (og samme Login som foer)." if a.link else "keyen i Login og den nye tekst."))
+          ("den nye tekst (og samme Login som foer)." if a.link else "keyen i Login og den nye tekst."))
     for line in res["bad"][:10]:
         print("   FEJL: " + line)
     if res["stopped"]:

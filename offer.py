@@ -34,7 +34,7 @@ import requests
 from dotenv import load_dotenv
 
 from eldorado_client import EldoradoClient
-from ret_tekst import fix_link
+from ret_tekst import fix_all
 
 load_dotenv()
 WEBHOOK = os.getenv("REFILL_WEBHOOK_URL") or os.getenv("DISCORD_WEBHOOK_URL")
@@ -149,9 +149,9 @@ def strip_key_block(text):
 
 
 def final_info(text):
-    """The Additional info text exactly as it is sent to Eldorado. The old tutorial link (elitekeys.site/s/nexoshop) is always
-    replaced by the new one, even if a text file on the VPS was not corrected yet."""
-    return tidy_info(fix_link(strip_key_block(text))[0])
+    """The Additional info text exactly as it is sent to Eldorado. The old tutorial link (elitekeys.site/s/nexoshop) and the old
+    step 3 ("... using your email ...") are always replaced by the new wording, even if a text file on the VPS was not corrected yet."""
+    return tidy_info(fix_all(strip_key_block(text))[0])
 
 
 def check_info_length(info, key=None):

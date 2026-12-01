@@ -4,7 +4,7 @@ If you are satisfied, please mark your order as received and leave a review
 
 1: Go to https://epixkeys.site/s/redeem
 2: Click the "Account Button"
-3: Create an Account using your email and a password of your choice.
+3: Create an Account using a username (not an email) and a password of your choice.
 4: Go to the "Redeem" page and enter your key.
 5: Go to the "Inventory"
 6: Select your preferred device.
