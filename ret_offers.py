@@ -20,6 +20,7 @@ Koerer du den igen, springes de konti over der allerede er rettet.
 """
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -37,9 +38,77 @@ from ret_tekst import FIXES, fix_all
 HERE = Path(__file__).resolve().parent
 BACKUP_DIR = HERE / "ret_offers_backup"
 FILLERS = {"", O.FILL, "."}            # what the other fields (and the old Login) hold
-PAUSE = 0.25                           # seconds between two changes (easy on Eldorado)
-RETRY_WAIT = 60                        # seconds to wait when Eldorado says "too many" / is busy
+PAUSE = 1.2                            # seconds between two changes (easy on Eldorado, so it does not answer 429)
+MAX_PAUSE = 8                          # the extra pause never grows beyond this
+RETRY_WAIT = 30                        # base wait when Eldorado says "too many" (429) / is busy; grows 30, 60, 90, 120 ...
+MAX_TRIES = 8                          # how many times one call is tried before it counts as failed (429: about 10 minutes in all)
+slow = {"extra": 0.0}                  # added to PAUSE after Eldorado has said 429 - the rest of the run goes slower
 sleep = time.sleep
+
+
+def pause_now():
+    return PAUSE + slow["extra"]
+
+
+def wait(seconds, say=print):
+    """Waits with a countdown that counts down every second, so the window never looks frozen."""
+    total = int(max(1, seconds))
+    for left in range(total, 0, -1):
+        sys.stdout.write(f"\r   venter ... proever igen om {left} sek   ")
+        sys.stdout.flush()
+        sleep(1)
+    sys.stdout.write("\r" + " " * 50 + "\r")
+    sys.stdout.flush()
+
+
+def retry_after(r, attempt):
+    """Seconds to wait after a 429/5xx: what Eldorado asks for (Retry-After), otherwise 30, 60, 90, 120, 120 ..."""
+    try:
+        v = int(float(r.headers.get("Retry-After")))
+        if 0 < v <= 600:
+            return v
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return min(RETRY_WAIT * (attempt + 1), 120)
+
+
+def too_many(r, attempt, say=print):
+    """Eldorado said 429: slow the rest of the run down, say so, and wait."""
+    slow["extra"] = min(MAX_PAUSE, max(1.0, slow["extra"] * 2))
+    secs = retry_after(r, attempt)
+    say(f"   Eldorado svarede 429 (for mange kald paa kort tid) - det er normalt. Jeg venter {secs} sek og proever igen, og gaar lidt langsommere bagefter.")
+    wait(secs, say)
+
+
+def no_quickedit():
+    """Windows: a click inside the black window pauses the program until you press a key (QuickEdit). Switch that off for this
+    window; returns what is needed to put it back, or None (not Windows / did not work - then nothing is changed)."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.GetStdHandle.restype = ctypes.c_void_p
+        k.GetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        k.SetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        h = k.GetStdHandle(-10)
+        mode = ctypes.c_uint32()
+        if not h or not k.GetConsoleMode(h, ctypes.byref(mode)):
+            return None
+        k.SetConsoleMode(h, (mode.value | 0x80) & ~0x40)
+        return (h, mode.value)
+    except Exception:
+        return None
+
+
+def restore_console(saved):
+    if not saved:
+        return
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleMode(saved[0], saved[1])
+    except Exception:
+        pass
 
 
 def asc(text, n=70):
@@ -51,8 +120,18 @@ def slots_path(offer_id, slot_id=None):
     return p + (f"/{slot_id}" if slot_id else "")
 
 
-def get_slots(client, offer_id):
-    data = client.request("GET", slots_path(offer_id))
+def get_slots(client, offer_id, say=print):
+    """The accounts of one offer. A 429 (too many calls) is waited out and tried again instead of giving up."""
+    for attempt in range(MAX_TRIES):
+        try:
+            data = client.request("GET", slots_path(offer_id))
+            break
+        except requests.HTTPError as e:
+            r = e.response
+            if r is not None and r.status_code == 429 and attempt < MAX_TRIES - 1:
+                too_many(r, attempt, say)
+                continue
+            raise
     return data if isinstance(data, list) else []
 
 
@@ -245,8 +324,10 @@ def save_backup(jobs):
 
 
 def put_slot(client, offer_id, slot_id, details, say=print):
-    """PUT one account. Returns ('ok', response) | ('gone', None) | ('fail', text) | ('stop', text)."""
-    for attempt in range(4):
+    """PUT one account. Returns ('ok', response) | ('gone', None) | ('fail', text) | ('stop', text).
+    429 (too many calls) is waited out - the wait is shown as a countdown - and the rest of the run goes slower."""
+    for attempt in range(MAX_TRIES):
+        last = attempt >= MAX_TRIES - 1
         try:
             return "ok", client.request("PUT", slots_path(offer_id, slot_id), json={"structuredDetails": details})
         except requests.HTTPError as e:
@@ -257,18 +338,22 @@ def put_slot(client, offer_id, slot_id, details, say=print):
                 return "gone", None
             if code == 403:
                 return "stop", "403: dine API-noegler maa ikke aendre kontoernes oplysninger (SecretDetails)"
-            if code in (429, 500, 502, 503, 504) and attempt < 3:
-                say(f"   Eldorado svarede {code}, venter {RETRY_WAIT * (attempt + 1)} sekunder og proever igen ...")
-                sleep(RETRY_WAIT * (attempt + 1))
+            if code == 429 and not last:
+                too_many(r, attempt, say)
+                continue
+            if code in (500, 502, 503, 504) and attempt < 3:
+                secs = retry_after(r, attempt)
+                say(f"   Eldorado svarede {code} (optaget lige nu) - jeg venter {secs} sek og proever igen.")
+                wait(secs, say)
                 continue
             return "fail", f"{code}: {body}"
         except requests.RequestException as e:
             if attempt < 3:
-                say(f"   Forbindelsesfejl ({type(e).__name__}), venter {RETRY_WAIT} sekunder og proever igen ...")
-                sleep(RETRY_WAIT)
+                say(f"   Forbindelsesfejl ({type(e).__name__}) - jeg venter {RETRY_WAIT} sek og proever igen.")
+                wait(RETRY_WAIT, say)
                 continue
             return "fail", f"forbindelsen fejlede: {type(e).__name__}"
-    return "fail", "gav op efter 4 forsoeg"
+    return "fail", f"gav op efter {MAX_TRIES} forsoeg"
 
 
 def apply(client, jobs, say=print):
@@ -299,9 +384,9 @@ def apply(client, jobs, say=print):
             if bad_in_a_row >= 3:
                 res["stopped"] = "3 fejl i traek - jeg stopper, saa der ikke sker mere. Det der er rettet, er rettet; resten er uroert."
                 return res
-        if n % 25 == 0 or n == len(jobs):
+        if n % 10 == 0 or n == len(jobs):
             say(f"   {n} af {len(jobs)} behandlet ...")
-        sleep(PAUSE)
+        sleep(pause_now())
     return res
 
 
@@ -381,14 +466,23 @@ def restore(client, path, ask=True, say=print):
         else:
             fail += 1
             say(f"   FEJL paa konto {it['slot']}: {out}")
-        if n % 25 == 0:
+        if n % 10 == 0:
             say(f"   {n} af {len(items)} ...")
-        sleep(PAUSE)
+        sleep(pause_now())
     say(f"\nGendannet: {ok} konti" + (f", {gone} findes ikke laengere (solgt)" if gone else "") + (f", {fail} fejlede" if fail else "") + ".")
     return 0 if not fail else 1
 
 
 def main(argv=None, client=None):
+    slow["extra"] = 0.0
+    saved = no_quickedit()
+    try:
+        return _main(argv, client)
+    finally:
+        restore_console(saved)
+
+
+def _main(argv=None, client=None):
     ap = argparse.ArgumentParser(description="Ret de konti der allerede ligger oppe (key i Login + ny Additional info).")
     ap.add_argument("--se", action="store_true", help="vis kun hvad der ville blive rettet")
     ap.add_argument("--test", action="store_true", help="ret kun den foerste konto")
@@ -432,6 +526,9 @@ def main(argv=None, client=None):
             return 1
     bpath = save_backup(jobs)
     print(f"\nSikkerhedskopi gemt: {bpath}")
+    mins = max(1, round(len(jobs) * (PAUSE + 0.5) / 60))
+    print(f"Det tager cirka {mins} minut(ter) - der er en lille pause mellem hver konto, saa Eldorado ikke svarer 429. "
+          f"Hvis Eldorado alligevel siger 429, venter jeg og proever igen (nedtaelling vises). Luk ikke vinduet.")
     res = apply(client, jobs)
     good, total = verify(client, [j for j in jobs])
     print(f"\nRettet: {res['ok']} konti" + (f", {res['gone']} fandtes ikke laengere (solgt undervejs)" if res["gone"] else "")

@@ -32,11 +32,20 @@ def all_offers(client):
     for state in STATES:
         page = 1
         while page <= 20:
-            try:
-                data = client.request("GET", "/api/flexibleOffers/me/search",
-                                      params={"offerState": state, "category": "Account", "pageIndex": page, "pageSize": 50}) or {}
-            except requests.HTTPError:
-                break   # that state name is not known to Eldorado
+            data = None
+            for attempt in range(6):
+                try:
+                    data = client.request("GET", "/api/flexibleOffers/me/search",
+                                          params={"offerState": state, "category": "Account", "pageIndex": page, "pageSize": 50}) or {}
+                    break
+                except requests.HTTPError as e:
+                    if e.response is not None and e.response.status_code == 429 and attempt < 5:
+                        print(f"   Eldorado svarede 429 (for mange kald) - venter {20 * (attempt + 1)} sek og proever igen ...")
+                        time.sleep(20 * (attempt + 1))
+                        continue
+                    break   # that state name is not known to Eldorado
+            if data is None:
+                break
             for o in data.get("results") or []:
                 if o.get("id") not in seen:
                     seen.add(o.get("id"))
