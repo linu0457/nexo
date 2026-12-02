@@ -40,7 +40,7 @@ MAX_DESC = 3800  # Discord limit is 4096 per embed description
 CATEGORIES = {
     "items": {
         "name": "Items",
-        "path": "/api/v1/item-management/me/offers/me/search",
+        "path": "/api/v1/item-management/me/offers",   # the old .../offers/me/search is gone (Eldorado: "Use GET api/v1/item-management/me/offers instead") - it answered 404
         "extra": {},
         "show_stock": "always",  # "12 in stock" on every line
     },

@@ -140,7 +140,7 @@ def check_reviews(rep, reviewed):
 def check_stock(client, rep):
     first_offer = None
     for name, path, extra in (("Lager: accounts", "/api/flexibleOffers/me/search", {"category": "Account"}),
-                              ("Lager: items", "/api/v1/item-management/me/offers/me/search", {})):
+                              ("Lager: items", "/api/v1/item-management/me/offers", {})):
         params = {"offerState": "Active", "pageIndex": 1, "pageSize": 50, **extra}
         code, data, body = probe(client, "GET", path, params)
         if code != 200:

@@ -1,4 +1,4 @@
-"""Gives an Eldorado error a text that says WHICH call failed, e.g.  "API error 404 on GET /api/v1/item-management/me/offers/me/search".
+"""Gives an Eldorado error a text that says WHICH call failed, e.g.  "API error 404 on GET /api/v1/item-management/me/offers".
 Only the path is shown (never the host, the query or any key), so the text is safe to show on the dashboard and to send to someone."""
 from urllib.parse import urlsplit
 
