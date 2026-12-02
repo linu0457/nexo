@@ -24,6 +24,7 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
+from apierror import api_error_text
 from eldorado_client import EldoradoClient
 
 load_dotenv()
@@ -35,6 +36,8 @@ SHOP_NAME = os.getenv("SHOP_NAME", "Eldorado Orders")
 FOOTER_ICON_URL = os.getenv("FOOTER_ICON_URL")
 STATES = ["Received", "Completed"]
 GREEN, RED = 0x2ECC71, 0xE74C3C
+STATE_FORMAT = 2                     # the saved signatures were made with this version of signature() (see main)
+STATE_FORMAT_KEY = "__format__"      # stored next to the order ids in reviews_state.json (never an order id)
 
 # ---------- fetching ----------
 
@@ -58,11 +61,30 @@ def fetch_reviewed_orders(client):
     return list(found.values())
 
 
+def rating_of(r):
+    """'Positive', 'Negative' or '' (not known). Eldorado's current field is reviewRating (always there); feedbackRating is the
+    old one, which can be missing - reading only that one made every review look like '?'."""
+    for key in ("reviewRating", "feedbackRating"):
+        v = r.get(key)
+        if isinstance(v, bool):
+            return "Positive" if v else "Negative"
+        s = str(v or "").strip().lower()
+        if s in ("positive", "good", "like", "thumbsup"):
+            return "Positive"
+        if s in ("negative", "bad", "dislike", "thumbsdown"):
+            return "Negative"
+    return ""
+
+
+def tags_of(r):
+    """The tags of a review: reviewTags (current) or feedbackTags (old, deprecated)."""
+    return r.get("reviewTags") or r.get("feedbackTags") or []
+
+
 def signature(o):
     r = o["review"]
     return json.dumps(
-        [r.get("feedbackRating"), r.get("reviewMessage"), r.get("isReviewMessageVisible"),
-         r.get("feedbackTags")],
+        [rating_of(r), r.get("reviewMessage"), r.get("isReviewMessageVisible"), tags_of(r)],
         sort_keys=True,
     )
 
@@ -77,11 +99,11 @@ def build_message(o, updated=False):
     """Returns (plain_text, discord_embed)."""
     r = o.get("review") or {}
     details = o.get("orderOfferDetails") or {}
-    rating = r.get("feedbackRating") or "?"
+    rating = rating_of(r) or "?"
     positive = rating == "Positive"
     item = str(details.get("offerTitle") or details.get("gameCategoryTitle") or "?").replace("`", "'")
     buyer = o.get("buyerUsername", "?")
-    tags = ", ".join(pretty_tag(t) for t in (r.get("feedbackTags") or [])) or "None"
+    tags = ", ".join(pretty_tag(t) for t in tags_of(r)) or "None"
     message = (r.get("reviewMessage") or "").strip()
     if len(message) > 1000:
         message = message[:997] + "..."
@@ -166,6 +188,18 @@ def save_state(seen):
     STATE_FILE.write_text(json.dumps(seen))
 
 
+def migrate_state(client, seen):
+    """The signature now reads the current rating field (reviewRating). Remember the reviews as they are NOW without sending
+    anything, so the older reviews are not announced a second time as "Review Updated". True when the state was changed."""
+    if seen.get(STATE_FORMAT_KEY) == STATE_FORMAT:
+        return False
+    for o in fetch_reviewed_orders(client):
+        if o["id"] in seen:
+            seen[o["id"]] = signature(o)
+    seen[STATE_FORMAT_KEY] = STATE_FORMAT
+    return True
+
+
 def check_once(client, seen, send=notify):
     for o in fetch_reviewed_orders(client):
         oid, sig = o["id"], signature(o)
@@ -184,10 +218,14 @@ def main():
     if seen is None:
         # First run: remember existing reviews without sending notifications
         seen = {o["id"]: signature(o) for o in fetch_reviewed_orders(client)}
+        seen[STATE_FORMAT_KEY] = STATE_FORMAT
         save_state(seen)
-        print(f"Started. Remembering {len(seen)} existing reviews (no notifications for them).")
+        print(f"Started. Remembering {len(seen) - 1} existing reviews (no notifications for them).")
     else:
-        print(f"Started. {len(seen)} reviews remembered.")
+        if migrate_state(client, seen):
+            save_state(seen)
+            print("Updated the remembered reviews to the new format (no messages sent for them).")
+        print(f"Started. {len(seen) - (1 if STATE_FORMAT_KEY in seen else 0)} reviews remembered.")
 
     print(f"Checking every {POLL_SECONDS} seconds. Stop with Ctrl+C.")
     delay = POLL_SECONDS
@@ -199,8 +237,7 @@ def main():
                 save_state(seen)
             delay = POLL_SECONDS
         except requests.HTTPError as e:
-            code = e.response.status_code if e.response is not None else "?"
-            print(f"API error {code}. Retrying shortly.")
+            print(api_error_text(e) + ". Retrying shortly.")
             delay = min(delay * 2, 30)
         except requests.RequestException as e:
             print(f"Network error ({type(e).__name__}). Retrying shortly.")

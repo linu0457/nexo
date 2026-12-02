@@ -48,6 +48,8 @@ from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
+
+from apierror import api_error_text
 from flask import Flask, Response, jsonify, redirect, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -522,17 +524,17 @@ _seen_neg = {"v": None}
 
 def refresh_reviews(client):
     from order_alerts import order_time
-    from review_alerts import fetch_reviewed_orders, pretty_tag
+    from review_alerts import fetch_reviewed_orders, pretty_tag, rating_of, tags_of
     rows = []
     for o in fetch_reviewed_orders(client):
         r = o.get("review") or {}
         d = o.get("orderOfferDetails") or {}
         rows.append({
             "time": order_time(o).astimezone(timezone.utc).isoformat(), "order_id": o.get("id") or "",
-            "rating": r.get("feedbackRating") or "?", "item": d.get("offerTitle") or "?",
+            "rating": rating_of(r) or "?", "item": d.get("offerTitle") or "?",
             "buyer": o.get("buyerUsername") or "?", "text": (r.get("reviewMessage") or "").strip()[:600],
             "visible": r.get("isReviewMessageVisible", True),
-            "tags": [pretty_tag(t) for t in (r.get("feedbackTags") or [])],
+            "tags": [pretty_tag(t) for t in tags_of(r)],
         })
     rows.sort(key=lambda r: r["time"], reverse=True)
     sig = lambda r: f"{r['order_id']}|{r['time']}"
@@ -586,7 +588,7 @@ def poll_loop():
                 failed = True
                 code = getattr(getattr(e, "response", None), "status_code", None)
                 with _cache_lock:
-                    msg = f"API error {code}" if code else type(e).__name__
+                    msg = api_error_text(e) if code else type(e).__name__
                     st = _status.setdefault(name, {"ok": None, "err": "", "fails": 0})
                     st["err"], st["fails"] = msg, st["fails"] + 1
                     if st["fails"] >= 3:          # one hiccup from Eldorado is not shown, three in a row is

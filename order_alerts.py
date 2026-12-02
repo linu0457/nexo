@@ -26,6 +26,7 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
+from apierror import api_error_text
 from eldorado_client import EldoradoClient
 
 load_dotenv()
@@ -462,8 +463,7 @@ def main():
                 save_ledger(ledger)
             delay = POLL_SECONDS
         except requests.HTTPError as e:
-            code = e.response.status_code if e.response is not None else "?"
-            print(f"API error {code}. Retrying shortly.")
+            print(api_error_text(e) + ". Retrying shortly.")
             delay = min(delay * 2, 600)
         except requests.RequestException as e:
             print(f"Network error ({type(e).__name__}). Retrying shortly.")

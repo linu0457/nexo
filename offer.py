@@ -34,6 +34,7 @@ import requests
 from dotenv import load_dotenv
 
 from eldorado_client import EldoradoClient
+from apierror import api_error_text
 from ret_tekst import fix_all
 
 load_dotenv()
@@ -453,7 +454,7 @@ def auto(client, offer_id, info, target, batch, every, offer_title="?", port=472
                 delay = PAUSE_ON_ERROR
                 pause_after_error = False
         except requests.HTTPError as e:
-            print(f"API error {e.response.status_code if e.response is not None else '?'}. Retrying shortly.")
+            print(api_error_text(e) + ". Retrying shortly.")
             delay = min(delay * 2, 60)
         except requests.RequestException as e:
             print(f"Network error ({type(e).__name__}). Retrying shortly.")
