@@ -44,3 +44,5 @@ arkiv/
 tekst_backup/
 ret_offers_backup/
 tjek_api_rapport.txt
+tjek_keys_rapport.txt
+keys_status*.csv
