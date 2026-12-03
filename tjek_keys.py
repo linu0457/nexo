@@ -3,7 +3,7 @@
 
   py tjek_keys.py                      -> tjekker alt
   py tjek_keys.py --status FIL.csv     -> bruger en eksport fra key-siden (kolonnerne code og status) til redeem-tjekket
-                                          (uden --status bruges keys_status.csv i mappen, ellers den nyeste keys-<tal>.csv - det navn faar en download fra key-siden)
+                                          (uden --status bruges keys_status.csv i mappen, ellers den nyeste keys-<tal>.csv i mappen eller i Downloads - det navn faar en download fra key-siden)
 
 Det den tjekker:
   1. Dubletter paa Eldorado: den samme key ligger i to konti (paa samme offer eller paa to forskellige)
@@ -176,12 +176,23 @@ class Report:
             self.say(f"         ... og {len(items) - SHOW} flere (de staar alle i {REPORT.name})")
 
 
-def find_status():
-    """The export from the key site: keys_status.csv, else the newest file called keys-<tal>.csv (the name the key site gives a download)."""
+def find_status(home=None):
+    """The export from the key site: keys_status.csv in the folder, else the NEWEST file called keys-<tal>.csv (the name the key site gives
+    a download) in the folder or in the Downloads folder."""
     if STATUS_FILE.is_file():
         return STATUS_FILE
+    folders = [Path(".")]
     try:
-        found = [p for p in Path(".").glob("keys-*.csv") if p.is_file()] + [p for p in Path(".").glob("keys_status*.csv") if p.is_file()]
+        folders.append((Path(home) if home else Path.home()) / "Downloads")
+    except (RuntimeError, OSError):
+        pass
+    found = []
+    for folder in folders:
+        try:
+            found += [p for pat in ("keys-*.csv", "keys_status*.csv") for p in folder.glob(pat) if p.is_file()]
+        except OSError:
+            continue
+    try:
         return max(found, key=lambda p: p.stat().st_mtime) if found else None
     except OSError:
         return None
@@ -303,10 +314,14 @@ def main(argv=None, client=None, say=print):
             rep.out(f"  [FEJL] kan ikke laese {status_path}: {type(e).__name__}")
     if status:
         rep.out(f"  Eksport: {status_path.name}, {len(status)} keys, heraf {sum(1 for s in status.values() if s in ('active', ''))} aktive (ikke redeemet).")
+        try:
+            rep.out(f"  (filen ligger i {status_path.resolve().parent} og er gemt {time.strftime('%Y-%m-%d %H:%M', time.localtime(status_path.stat().st_mtime))} - er den gammel, saa hent en ny eksport)")
+        except OSError:
+            pass
     else:
         rep.out("  Ingen eksport fra key-siden fundet, saa jeg kan ikke se om keys er redeemet (Eldorado ved det ikke).")
-        rep.out("  Saadan goer du: eksporter ALLE keys (ogsaa de brugte) som CSV fra key-siden, gem filen som keys_status.csv i denne mappe,")
-        rep.out("  og koer tjek_keys.bat igen. Filen skal have kolonnerne code og status ('active' = ikke redeemet).")
+        rep.out("  Saadan goer du: eksporter ALLE keys (ogsaa de brugte) som CSV fra key-siden, hent den paa DENNE computer (saa ligger den i Downloads),")
+        rep.out("  og koer tjek_keys.bat igen - jeg finder den selv i denne mappe eller i Downloads. Filen skal have kolonnerne code og status ('active' = ikke redeemet).")
     live_dead = sorted((k, status[k]) for k in live if k in status and status[k] not in ("active", ""))
     queue_dead = sorted((k, status[k]) for k in qcount if k in status and status[k] not in ("active", ""))
     sold_in = [k for k in sold if k in status]
