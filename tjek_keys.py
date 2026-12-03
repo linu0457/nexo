@@ -3,7 +3,7 @@
 
   py tjek_keys.py                      -> tjekker alt
   py tjek_keys.py --status FIL.csv     -> bruger en eksport fra key-siden (kolonnerne code og status) til redeem-tjekket
-                                          (uden --status bruges filen keys_status.csv i mappen, hvis den findes)
+                                          (uden --status bruges keys_status.csv i mappen, ellers den nyeste keys-<tal>.csv - det navn faar en download fra key-siden)
 
 Det den tjekker:
   1. Dubletter paa Eldorado: den samme key ligger i to konti (paa samme offer eller paa to forskellige)
@@ -176,14 +176,25 @@ class Report:
             self.say(f"         ... og {len(items) - SHOW} flere (de staar alle i {REPORT.name})")
 
 
+def find_status():
+    """The export from the key site: keys_status.csv, else the newest file called keys-<tal>.csv (the name the key site gives a download)."""
+    if STATUS_FILE.is_file():
+        return STATUS_FILE
+    try:
+        found = [p for p in Path(".").glob("keys-*.csv") if p.is_file()] + [p for p in Path(".").glob("keys_status*.csv") if p.is_file()]
+        return max(found, key=lambda p: p.stat().st_mtime) if found else None
+    except OSError:
+        return None
+
+
 def main(argv=None, client=None, say=print):
     argv = list(argv if argv is not None else sys.argv[1:])
     status_path = None
     if "--status" in argv:
         i = argv.index("--status")
         status_path = Path(argv[i + 1]) if i + 1 < len(argv) else None
-    elif STATUS_FILE.is_file():
-        status_path = STATUS_FILE
+    else:
+        status_path = find_status()
     rep = Report(say)
     rep.out("Tjekker dine keys og ordrer (laeser kun, aendrer ingenting) ...")
     rep.out(time.strftime("Tidspunkt: %Y-%m-%d %H:%M:%S"))
