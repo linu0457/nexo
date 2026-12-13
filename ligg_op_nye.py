@@ -16,6 +16,7 @@ from pathlib import Path
 
 import requests
 
+import keyfiles as KF
 import offer as O
 from eldorado_client import EldoradoClient
 
@@ -70,22 +71,22 @@ def read_all_keys():
     O.absorb_inbox()   # keys uploaded on the website first
     if not O.KEYS_FILE.exists():
         return []
-    return [l.strip() for l in O.KEYS_FILE.read_text(encoding="utf-8").splitlines() if l.strip() and not l.strip().startswith("#")]
+    return [l.strip() for l in KF.read_text(O.KEYS_FILE).splitlines() if l.strip() and not l.strip().startswith("#")]
 
 
 def reserve(keys):
     """Takes these keys out of keys.txt right now, so the 12-month restock can never pick the same ones."""
     gone = set(keys)
-    rest = [l for l in O.KEYS_FILE.read_text(encoding="utf-8").splitlines() if l.strip() and l.strip() not in gone]
-    O.KEYS_FILE.write_text("\n".join(rest) + ("\n" if rest else ""), encoding="utf-8")
+    rest = [l for l in KF.read_text(O.KEYS_FILE).splitlines() if l.strip() and l.strip() not in gone]
+    KF.write_text(O.KEYS_FILE, "\n".join(rest) + ("\n" if rest else ""))
 
 
 def give_back(keys):
     """Keys that were NOT added go back to the front of keys.txt."""
     if not keys:
         return
-    have = O.KEYS_FILE.read_text(encoding="utf-8") if O.KEYS_FILE.exists() else ""
-    O.KEYS_FILE.write_text("\n".join(keys) + "\n" + have, encoding="utf-8")
+    have = KF.read_text(O.KEYS_FILE) if O.KEYS_FILE.exists() else ""
+    KF.write_text(O.KEYS_FILE, "\n".join(keys) + "\n" + have)
 
 
 def main():

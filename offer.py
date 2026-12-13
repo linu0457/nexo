@@ -35,6 +35,7 @@ from dotenv import load_dotenv
 
 from eldorado_client import EldoradoClient
 from apierror import api_error_text
+import keyfiles as KF
 from ret_tekst import fix_all
 
 load_dotenv()
@@ -87,13 +88,10 @@ def absorb_inbox():
             if not INBOX_FILE.exists():
                 return
             INBOX_FILE.replace(tmp)  # atomic: the website starts a fresh inbox file from here
-        new = [l.strip() for l in tmp.read_text(encoding="utf-8").splitlines() if l.strip()]
+        new = [l.strip() for l in KF.read_text(tmp).splitlines() if l.strip()]
         if new:
-            have = KEYS_FILE.read_text(encoding="utf-8") if KEYS_FILE.exists() else ""
-            with KEYS_FILE.open("a", encoding="utf-8") as f:
-                if have and not have.endswith("\n"):
-                    f.write("\n")
-                f.writelines(k + "\n" for k in new)
+            have = KF.read_text(KEYS_FILE) if KEYS_FILE.exists() else ""
+            KF.append_text(KEYS_FILE, ("\n" if have and not have.endswith("\n") else "") + "".join(k + "\n" for k in new))
             print(f"Picked up {len(new)} keys uploaded from the website.", flush=True)
         tmp.unlink()
     except OSError as e:
@@ -104,7 +102,7 @@ def read_keys():
     absorb_inbox()
     if not KEYS_FILE.exists():
         raise SystemExit("keys.txt not found. Create it with one key per line.")
-    lines = [l.strip() for l in KEYS_FILE.read_text(encoding="utf-8").splitlines()]
+    lines = [l.strip() for l in KF.read_text(KEYS_FILE).splitlines()]
     return [l for l in lines if l and not l.startswith("#")]  # lines starting with # are notes
 
 
@@ -176,10 +174,9 @@ def account_body(info, key, fill=FILL):
 
 
 def mark_used(done):
-    rest = [l for l in KEYS_FILE.read_text(encoding="utf-8").splitlines() if l.strip() and l.strip() not in done]
-    with USED_FILE.open("a", encoding="utf-8") as f:
-        f.writelines(k + "\n" for k in done)
-    KEYS_FILE.write_text("\n".join(rest) + ("\n" if rest else ""), encoding="utf-8")
+    rest = [l for l in KF.read_text(KEYS_FILE).splitlines() if l.strip() and l.strip() not in done]
+    KF.append_text(USED_FILE, "".join(k + "\n" for k in done))
+    KF.write_text(KEYS_FILE, "\n".join(rest) + ("\n" if rest else ""))
 
 
 def quantity(client, offer_id):
@@ -467,7 +464,7 @@ def gendan(client, offer_id, info, n, skip=0):
     reached Eldorado). Keys Eldorado refuses stay in keys.txt; on a limit error it waits 5 minutes and goes on."""
     if not USED_FILE.exists():
         raise SystemExit("keys_used.txt not found - nothing to restore.")
-    lines = USED_FILE.read_text(encoding="utf-8").splitlines()
+    lines = KF.read_text(USED_FILE).splitlines()
     used = [l for l in lines if l.strip()]
     end = len(used) - skip
     pick = [l.strip() for l in used[max(0, end - n):max(0, end)]]
@@ -481,7 +478,7 @@ def gendan(client, offer_id, info, n, skip=0):
     if input("\nType JA and press Enter to add them: ").strip().lower() not in ("ja", "j", "yes", "y"):
         raise SystemExit("Cancelled - nothing was changed.")
     rest = used[:max(0, end - n)] + used[max(0, end):]
-    USED_FILE.write_text("\n".join(rest) + ("\n" if rest else ""), encoding="utf-8")
+    KF.write_text(USED_FILE, "\n".join(rest) + ("\n" if rest else ""))
     todo = list(pick)
     try:
         while todo:
@@ -497,8 +494,8 @@ def gendan(client, offer_id, info, n, skip=0):
             time.sleep(PAUSE_ON_ERROR)
     finally:
         if todo:   # never lose a key: whatever was not added goes to the front of keys.txt
-            have = KEYS_FILE.read_text(encoding="utf-8") if KEYS_FILE.exists() else ""
-            KEYS_FILE.write_text("\n".join(todo) + "\n" + have, encoding="utf-8")
+            have = KF.read_text(KEYS_FILE) if KEYS_FILE.exists() else ""
+            KF.write_text(KEYS_FILE, "\n".join(todo) + "\n" + have)
             print(f"{len(todo)} key(s) were NOT added and are back in keys.txt.")
     print(f"Done. {len(pick) - len(todo)} of {len(pick)} keys added. Check the stock number on Eldorado.")
 

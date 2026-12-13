@@ -18,13 +18,13 @@ Afslutning: 0 = ok, 1 = der blev ikke aendret noget / noget gik galt.
 """
 import argparse
 import re
-import shutil
 import sys
 import time
 from pathlib import Path
 
 import requests
 
+import keyfiles as KF
 import offer as O
 import ret_offers as RO
 import tjek_keys as TK
@@ -67,33 +67,30 @@ def live_keys(client, say):
     return live
 
 
-def backup(files, stamp):
-    """Copies the files that exist into keys_backup\\<stamp>\\ . Returns the folder (or None if there was nothing to copy)."""
-    folder = BACKUP_DIR / stamp
-    copied = False
-    for f in files:
-        if Path(f).exists():
-            folder.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(f, folder / Path(f).name)
-            copied = True
-    return folder if copied else None
-
-
-def apply_changes(keys):
-    """Puts the keys first in keys.txt, THEN removes them from keys_used.txt (so a crash in between never loses a key: at worst
-    a key stands in both files). Returns how many lines left keys_used.txt."""
+def apply_changes(keys, stamp):
+    """Everything happens while keys.lock is held, so no refill can touch keys.txt in the middle of it:
+    1) a copy of keys.txt and keys_used.txt in keys_backup\\<stamp>\\   2) the keys go first in keys.txt   3) they leave keys_used.txt.
+    (Step 2 comes before 3, so a crash in between never loses a key: at worst a key stands in both files.)
+    Returns (lines removed from keys_used.txt, backup folder or None)."""
     gone = {k.lower() for k in keys}
     try:
         with O.keys_lock():
-            have = O.KEYS_FILE.read_text(encoding="utf-8") if O.KEYS_FILE.exists() else ""
-            O.KEYS_FILE.write_text("\n".join(keys) + "\n" + have, encoding="utf-8")
+            folder = BACKUP_DIR / stamp
+            made = False
+            for f in (O.KEYS_FILE, O.USED_FILE):
+                if f.exists():
+                    folder.mkdir(parents=True, exist_ok=True)
+                    KF.write_bytes(folder / f.name, KF.read_bytes(f))
+                    made = True
+            have = KF.read_text(O.KEYS_FILE) if O.KEYS_FILE.exists() else ""
+            KF.write_text(O.KEYS_FILE, "\n".join(keys) + "\n" + have)
             removed = 0
             if O.USED_FILE.exists():
-                lines = O.USED_FILE.read_text(encoding="utf-8").splitlines()
+                lines = KF.read_text(O.USED_FILE).splitlines()
                 rest = [l for l in lines if l.strip().lower() not in gone]
                 removed = len(lines) - len(rest)
-                O.USED_FILE.write_text("\n".join(rest) + ("\n" if rest else ""), encoding="utf-8")
-            return removed
+                KF.write_text(O.USED_FILE, "\n".join(rest) + ("\n" if rest else ""))
+            return removed, (folder if made else None)
     except SystemExit as e:
         raise RuntimeError(str(e))
 
@@ -191,13 +188,10 @@ def main(argv=None, client=None, say=print, ask=input):
         say("Afbrudt - intet er aendret.")
         return 0
 
-    folder = backup(["keys.txt", "keys_used.txt"], time.strftime("%Y%m%d-%H%M%S"))
     try:
-        removed = apply_changes(ok)
+        removed, folder = apply_changes(ok, time.strftime("%Y%m%d-%H%M%S"))
     except (RuntimeError, OSError) as e:
-        say(f"STOPPET: {e}. Der er ikke aendret noget i koeen." if isinstance(e, RuntimeError) else f"STOPPET: kunne ikke skrive filerne ({type(e).__name__}).")
-        if folder:
-            say(f"(En kopi af filerne ligger i {folder}.)")
+        say(f"STOPPET: {e}. Der er ikke aendret noget i koeen." if isinstance(e, RuntimeError) else f"STOPPET: kunne ikke skrive filerne ({type(e).__name__}). Tjek keys.txt og keys_used.txt med tjek_keys.bat.")
         return 1
     try:
         src.write_text("", encoding="utf-8")   # the pasted keys are not left lying around

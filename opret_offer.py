@@ -24,6 +24,7 @@ from pathlib import Path
 
 import requests
 
+import keyfiles as KF
 import offer as O
 from ligg_op_nye import all_offers, title_of
 
@@ -279,7 +280,7 @@ class FileKeys:
         n = 0
         for f in (O.KEYS_FILE, O.INBOX_FILE):
             try:
-                n += sum(1 for l in f.read_text(encoding="utf-8").splitlines() if l.strip() and not l.strip().startswith("#"))
+                n += sum(1 for l in KF.read_text(f).splitlines() if l.strip() and not l.strip().startswith("#"))
             except OSError:
                 pass
         return n
@@ -291,7 +292,7 @@ class FileKeys:
                 O.absorb_inbox()
                 if not O.KEYS_FILE.exists():
                     return None
-                lines = O.KEYS_FILE.read_text(encoding="utf-8").splitlines()
+                lines = KF.read_text(O.KEYS_FILE).splitlines()
                 keys = [l.strip() for l in lines if l.strip() and not l.strip().startswith("#")]
                 if not keys:
                     return None
@@ -301,7 +302,7 @@ class FileKeys:
                         gone = True
                         continue
                     rest.append(l)
-                O.KEYS_FILE.write_text("\n".join(rest) + ("\n" if rest else ""), encoding="utf-8")
+                KF.write_text(O.KEYS_FILE, "\n".join(rest) + ("\n" if rest else ""))
                 self._inflight(key, True)
                 return key
         except SystemExit as e:
@@ -311,9 +312,9 @@ class FileKeys:
     def _inflight(key, add):
         """keys_igang.txt = keys taken out of keys.txt that are not yet used or given back."""
         try:
-            have = [l for l in INFLIGHT_KEYS.read_text(encoding="utf-8").splitlines() if l.strip()] if INFLIGHT_KEYS.exists() else []
+            have = [l for l in KF.read_text(INFLIGHT_KEYS).splitlines() if l.strip()] if INFLIGHT_KEYS.exists() else []
             have = [l for l in have if l.strip() != key] + ([key] if add else [])
-            INFLIGHT_KEYS.write_text("\n".join(have) + ("\n" if have else ""), encoding="utf-8")
+            KF.write_text(INFLIGHT_KEYS, "\n".join(have) + ("\n" if have else ""))
         except OSError:
             pass
 
@@ -321,19 +322,17 @@ class FileKeys:
         self._inflight(key, False)
         try:
             with O.keys_lock():
-                have = O.KEYS_FILE.read_text(encoding="utf-8") if O.KEYS_FILE.exists() else ""
-                O.KEYS_FILE.write_text(key + "\n" + have, encoding="utf-8")
+                have = KF.read_text(O.KEYS_FILE) if O.KEYS_FILE.exists() else ""
+                KF.write_text(O.KEYS_FILE, key + "\n" + have)
         except SystemExit as e:
             raise RuntimeError(str(e))
 
     def used(self, key):
-        with O.USED_FILE.open("a", encoding="utf-8") as f:
-            f.write(key + "\n")
+        KF.append_text(O.USED_FILE, key + "\n")
         self._inflight(key, False)
 
     def unsure(self, key):
-        with UNSURE_KEYS.open("a", encoding="utf-8") as f:
-            f.write(key + "\n")
+        KF.append_text(UNSURE_KEYS, key + "\n")
         self._inflight(key, False)
 
 
