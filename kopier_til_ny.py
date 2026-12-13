@@ -149,10 +149,10 @@ def print_plan(plan, say):
     for n, it in enumerate(plan["items"], 1):
         if it["status"] == "ok":
             extra = f"  ({it['swapped']} ord skiftet)" if it["swapped"] else ""
-            say(f"  {n:>2}) {it['new_title'][:64]:<64} {price_of(it['_src']):>10}  tekst: {it['info_file']}{extra}")
+            say(f"  {n:>2}) {it['new_title']:<64} {price_of(it['_src']):>10}  tekst: {it['info_file']}{extra}")
         else:
             why = SKIP_TEXT.get(it["reason"] or it["status"], it["reason"] or it["status"])
-            say(f"  {n:>2}) SPRINGES OVER: {it['title'][:50]} - {why}" + (f" ({it['msg']})" if it["msg"] and it["reason"] != "done" else ""))
+            say(f"  {n:>2}) SPRINGES OVER: {it['title']} - {why}" + (f" ({it['msg']})" if it["msg"] and it["reason"] != "done" else ""))
 
 
 def get_old_client(env=None):
@@ -234,7 +234,7 @@ def main(argv=None, old=None, new=None, keys=None, loader=None, ask=input, say=p
         return 1
     say("\nDen gamle kontos offers:\n")
     for n, (o, st) in enumerate(offers, 1):
-        say(f"  {n:>2}) {title_of(o)[:66]:<66} {C.price_text(o):>10}  {st}")
+        say(f"  {n:>2}) {title_of(o):<66} {C.price_text(o):>10}  {st}")
 
     if args.alle:
         chosen = list(range(1, len(offers) + 1))
@@ -281,7 +281,7 @@ def main(argv=None, old=None, new=None, keys=None, loader=None, ask=input, say=p
             if st in ("done", "check", "failed") and shown.get(it["id"]) != st:
                 shown[it["id"]] = st
                 label = {"done": "oprettet og tjekket", "check": "OPRETTET, MEN IKKE HELT ENS MED ORIGINALEN", "failed": "FEJLEDE"}[st]
-                say(f"  [{n}/{total}] {it['new_title'][:56]}: {label}" + (f" ({it['msg']})" if it["msg"] else "")
+                say(f"  [{n}/{total}] {it['new_title']}: {label}" + (f" ({it['msg']})" if it["msg"] else "")
                     + (f"  id {it['new_id']}" if it["new_id"] else ""))
 
     say("\nOpretter (en ad gangen, paa pause) ...")
@@ -296,7 +296,7 @@ def main(argv=None, old=None, new=None, keys=None, loader=None, ask=input, say=p
     if bad:
         say("Tjek disse paa siden Create (de staar paa pause), og slet dem hvis de er forkerte:")
         for i in bad:
-            say(f"   - {i['new_title'][:60]}: {i['msg']}")
+            say(f"   - {i['new_title']}: {i['msg']}")
     if made:
         say("\nNaeste skridt: aabn siden Create i dashboardet, tjek offerne og saet dem live. Saet dem derefter i Auto restock,")
         say("saa fyldes de op med keys. Husk at slette de to GAMMEL_-linjer i .env.")

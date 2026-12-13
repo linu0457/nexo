@@ -249,7 +249,7 @@ def main(argv=None, client=None, say=print):
             slots = RO.get_slots(client, oid, say)
         except requests.HTTPError as e:
             code = e.response.status_code if e.response is not None else "?"
-            rep.out(f"  [FEJL] {title[:50]}: kunne ikke laese kontoerne (fejl {code})")
+            rep.out(f"  [FEJL] {title}: kunne ikke laese kontoerne (fejl {code})")
             problems_read.append(title)
             continue
         offers_n += 1
@@ -347,10 +347,10 @@ def main(argv=None, client=None, say=print):
             rep.out(f"         {hint}")
 
     section("Samme key ligger oppe to gange paa Eldorado", dl,
-            lambda it: f"         {it[1][0]['key']}  ->  " + "; ".join(f"{x['title'][:38]} (konto {str(x['slot'])[:8]})" for x in it[1]),
+            lambda it: f"         {it[1][0]['key']}  ->  " + "; ".join(f"{x['title']} (konto {str(x['slot'])[:8]})" for x in it[1]),
             "Slet den ene konto paa Eldorado (Rediger offer -> konti). Ellers kan den samme key saelges to gange.")
     section("Key ligger baade oppe paa Eldorado og i koeen (keys.txt/inbox/igang)", live_and_queue,
-            lambda k: f"         {live[k][0]['key']}  ->  oppe paa {live[k][0]['title'][:40]}; staar ogsaa i {', '.join(qcount[k])}",
+            lambda k: f"         {live[k][0]['key']}  ->  oppe paa {live[k][0]['title']}; staar ogsaa i {', '.join(qcount[k])}",
             "Fjern den fra keys.txt, ellers bliver den lagt op igen.")
     section("Samme key staar to gange i koeen", dq, lambda it: f"         {orig[it[0]]}  ->  {', '.join(it[1])}",
             "Den bliver lagt op to gange. Fjern den ene.")
@@ -364,7 +364,7 @@ def main(argv=None, client=None, say=print):
                 "To koebere har faaet den samme key - den ene faar en key der ikke virker. Kontakt koeberen.")
     if status:
         section("Keys til salg paa Eldorado som ALLEREDE er redeemet", live_dead,
-                lambda it: f"         {live[it[0]][0]['key']}  (status: {it[1] or '?'})  ->  {live[it[0]][0]['title'][:40]}",
+                lambda it: f"         {live[it[0]][0]['key']}  (status: {it[1] or '?'})  ->  {live[it[0]][0]['title']}",
                 "Slet de konti nu, ellers faar en koeber en brugt key.")
         section("Keys i koeen som allerede er redeemet", queue_dead, lambda it: f"         {orig[it[0]]}  (status: {it[1] or '?'})",
                 "Fjern dem fra keys.txt, ellers bliver de lagt op.")
