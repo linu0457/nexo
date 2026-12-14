@@ -37,7 +37,7 @@ BACKUPS = HERE / "backups"
 # The same files the dashboard's own backup takes (dashboard_3d.py BACKUP_NAMES / BACKUP_GLOBS) plus the small extras.
 DATA_NAMES = ("ledger.json", "orders_db.json", "history.json", "history_backfill.done", "costs.json", "unitcosts.json",
               "refill_log.json", "ignore_orders.txt", "auto_restock.json", "fyld_log.json", "opret_log.json", "opret_log.txt",
-              "seen_orders.json", "offer_dump.json", "disputes_seen.json", "disputes_push_seen.json", "users.json", "devices.json", "prefs.json", "presence.json",
+              "seen_orders.json", "offer_dump.json", "disputes_seen.json", "disputes_push_seen.json", "items_paused.json", "users.json", "devices.json", "prefs.json", "presence.json",
               "push_subs.json", "warroom.json", "mindmap.json", "additional_info.txt")
 DATA_GLOBS = ("keys*.txt", "*_state.json", "spinner_photo.img", "info_*.txt", "additional_info*.txt")
 SECRET_GLOBS = (".env*", "*.key", "*.pem", "vapid*", "*.lock", "*.tmp", "*.restore", "*.merging")
@@ -46,7 +46,7 @@ SECRET_GLOBS = (".env*", "*.key", "*.pem", "vapid*", "*.lock", "*.tmp", "*.resto
 # its offers and what was done to them. users, keys, notes, Discord board messages, info texts and settings stay where they are.
 RESET_NAMES = ("ledger.json", "history.json", "history_backfill.done", "orders_db.json", "refill_log.json", "ignore_orders.txt",
                "fyld_log.json", "opret_log.json", "opret_log.txt", "reviews_state.json", "seen_orders.json", "offer_dump.json",
-               "disputes_seen.json", "disputes_push_seen.json")
+               "disputes_seen.json", "disputes_push_seen.json", "items_paused.json")
 # Handled separately: auto_restock.json (replaced by an EMPTY saved list, so the two old restock programs do not start for
 # offers that do not exist on the new account) and costs.json (the cost lines are cleared, the price per key is kept).
 

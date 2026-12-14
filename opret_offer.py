@@ -591,6 +591,15 @@ class DemoClient:
                             "mainOfferImage": {"smallImage": "", "largeImage": "", "originalSizeImage": ""}, "offerImages": [],
                             "tradeEnvironmentValues": [], "offerAttributeIdValues": [{"id": "attr-region", "name": "Region", "value": "Global"}],
                             "hasOriginalEmail": False, "offerState": "Active" if i % 5 else "Paused"}
+        # item offers (a separate list on Eldorado, GET /api/v1/item-management/me/offers) - used by the "pause all items" button
+        self.items = {}
+        for i, (t, st) in enumerate([("Los Combinasionas | Gold", "Active"), ("Dragon Cannelloni | Rainbow", "Active"),
+                                     ("La Grande Combinasion | Diamond", "Active"), ("Garama and Madundung", "Active"),
+                                     ("Secret Lucky Block", "Active"), ("Chicleteira Bicicleteira", "Paused")]):
+            oid = "%08x-0000-4000-8000-%012x" % (0xB1B2C3D0 + i, 0x500 + i)
+            self.items[oid] = {"id": oid, "offerTitle": t, "gameCategoryTitle": "Steal a Brainrot", "category": "CustomItem",
+                               "quantity": 1 + i, "minQuantity": 1, "pricePerUnit": {"amount": round(2.5 + i * 1.7, 2), "currency": "USD"},
+                               "offerState": st}
 
     def request(self, method, path, **kw):
         time.sleep(0.05)
@@ -637,6 +646,20 @@ class DemoClient:
             return None
         if method == "DELETE":
             self.db.pop(path.split("/")[-1], None)
+            return None
+        if method == "GET" and path == "/api/v1/item-management/me/offers":
+            pr = kw.get("params") or {}
+            st = pr.get("offerState")
+            rows = [o for o in self.items.values() if not st or o["offerState"] == st]
+            size, page = int(pr.get("pageSize") or 50), int(pr.get("pageIndex") or 1)
+            return {"results": copy.deepcopy(rows[(page - 1) * size: page * size]), "totalPages": max(1, -(-len(rows) // size))}
+        if method == "POST" and path.startswith("/api/v1/item-management/me/offers/") and path.endswith(("/pause", "/resume")):
+            if self.hook:
+                self.hook(method, path, kw)
+            o = self.items.get(path.split("/")[-2])
+            if not o:
+                raise requests.HTTPError(response=_resp(404, "not found"))
+            o["offerState"] = "Paused" if path.endswith("/pause") else "Active"
             return None
         raise AssertionError((method, path))
 
