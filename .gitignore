@@ -48,3 +48,5 @@ tjek_keys_rapport.txt
 keys_status*.csv
 keys-*.csv
 keys_backup/
+eldorado_endepunkter.txt
+eldorado_swagger.json
