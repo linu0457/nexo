@@ -31,7 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 IS_WIN = os.name == "nt"
 ERROR_FILE = HERE / "nexo_gui_fejl.txt"
-LOCK_PORT = 47233                      # only one window at a time (the programs use 47231 and a few others)
+LOCK_PORT = 47299                      # only one window at a time. NOT in 47231-47280: the programs use those (stats_board = 47233)
 NO_WINDOW = 0x08000000 if IS_WIN else 0   # CREATE_NO_WINDOW: the programs run with a hidden console, no black windows
 REQUIRED_PACKAGES = ["flask", "waitress", "pywebpush", "requests"]
 OPTIONAL_PACKAGES = ["pystray", "pillow"]        # the icon by the clock; the rest works without them
