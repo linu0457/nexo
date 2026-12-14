@@ -1611,9 +1611,9 @@ def api_opret_delete():
     return jsonify(ok=True)
 
 
-# ---------- pause ALL item offers (admin only; ITEMS only, account offers are never touched) ----------
-# The engine is pause_items.py. The front page button first asks for a preview (a count), then starts a run.
-# One run at a time; the page polls /api/pause-items/status.
+# ---------- pause / resume ALL item offers (admin only; ITEMS only, account offers are never touched) ----------
+# The engine is pause_items.py. The two front page buttons first ask for a preview (a count), then start a run.
+# kind = "pause" (all active items) or "resume" (the items the pause button paused). One run at a time; the page polls /api/pause-items/status.
 _pitems = {"job": None, "lock": threading.Lock()}
 
 
@@ -1621,30 +1621,37 @@ def _pitems_snapshot():
     j = _pitems["job"]
     if not j:
         return {"state": "idle"}
-    return {k: j.get(k) for k in ("state", "total", "paused", "failed", "errors", "aborted", "still_active", "error")}
+    return {k: j.get(k) for k in ("state", "kind", "total", "paused", "resumed", "failed", "errors", "aborted",
+                                  "still_active", "still_paused", "error")}
 
 
-def _pitems_worker(client, job, who):
+def _pitems_worker(client, job, who, kind):
     import pause_items
+    resume = kind == "resume"
+    word = "Resume all item offers" if resume else "Pause all item offers"
 
     def prog(res):
-        job.update(total=res["total"], paused=res["paused"], failed=res["failed"], errors=list(res["errors"]),
-                   aborted=res["aborted"], still_active=res["still_active"])
+        job.update(total=res["total"], failed=res["failed"], errors=list(res["errors"]), aborted=res["aborted"])
+        if resume:
+            job.update(resumed=res["resumed"], still_paused=res["still_paused"])
+        else:
+            job.update(paused=res["paused"], still_active=res["still_active"])
     try:
-        res = pause_items.pause_all(client, prog)
+        res = (pause_items.resume_all if resume else pause_items.pause_all)(client, prog)
         prog(res)
         job["state"] = "done"
-        print(f"Pause all item offers ({who}): paused {res['paused']} of {res['total']}, failed {res['failed']}"
-              + (f", still active {res['still_active']}" if res["still_active"] is not None else "")
+        n, left = (res["resumed"], res["still_paused"]) if resume else (res["paused"], res["still_active"])
+        print(f"{word} ({who}): {'resumed' if resume else 'paused'} {n} of {res['total']}, failed {res['failed']}"
+              + (f", still {'paused' if resume else 'active'} {left}" if left is not None else "")
               + (f". STOPPED: {res['aborted']}" if res["aborted"] else "."), flush=True)
     except requests.RequestException as e:
         job["error"] = api_error_text(e)
         job["state"] = "error"
-        print(f"Pause all item offers ({who}) failed: {job['error']}", flush=True)
+        print(f"{word} ({who}) failed: {job['error']}", flush=True)
     except Exception as e:  # noqa: BLE001 - the page must get an answer, whatever went wrong
         job["error"] = type(e).__name__
         job["state"] = "error"
-        print(f"Pause all item offers ({who}) crashed: {type(e).__name__}: {e}", flush=True)
+        print(f"{word} ({who}) crashed: {type(e).__name__}: {e}", flush=True)
 
 
 @app.route("/api/pause-items/preview")
@@ -1653,8 +1660,11 @@ def api_pause_items_preview():
     if bad:
         return bad
     import pause_items
+    kind = request.args.get("kind", "pause")
+    if kind not in ("pause", "resume"):
+        return jsonify(error="bad request"), 400
     try:
-        return jsonify(pause_items.preview(_opret_client("read")))
+        return jsonify((pause_items.resume_preview if kind == "resume" else pause_items.preview)(_opret_client("read")))
     except requests.RequestException as e:
         return jsonify(error=api_error_text(e)), 502
 
@@ -1664,6 +1674,9 @@ def api_pause_items_run():
     bad = _opret_guard()
     if bad:
         return bad
+    kind = (request.get_json(silent=True) or {}).get("kind", "pause")
+    if kind not in ("pause", "resume"):
+        return jsonify(error="bad request"), 400
     try:
         client = _opret_client("read")
     except Exception:  # noqa: BLE001 - e.g. the Eldorado keys are missing in .env
@@ -1672,11 +1685,12 @@ def api_pause_items_run():
         j = _pitems["job"]
         if j and j["state"] == "running":
             return jsonify(error="A pause run is already going."), 409
-        job = {"state": "running", "total": 0, "paused": 0, "failed": 0, "errors": [], "aborted": "", "still_active": None}
+        job = {"state": "running", "kind": kind, "total": 0, "paused": 0, "resumed": 0, "failed": 0, "errors": [], "aborted": "",
+               "still_active": None, "still_paused": None}
         _pitems["job"] = job
     who = current_user()["name"]
-    print(f"{who} started 'pause all item offers'.", flush=True)
-    threading.Thread(target=_pitems_worker, args=(client, job, who), daemon=True).start()
+    print(f"{who} started '{kind} all item offers'.", flush=True)
+    threading.Thread(target=_pitems_worker, args=(client, job, who, kind), daemon=True).start()
     return jsonify(ok=True)
 
 
@@ -4773,7 +4787,7 @@ select option,select optgroup{background-color:Canvas;color:CanvasText}
 
 <section class="page" id="p-overview">
  <div class="panel welcome dyn" id="welcome"><div class="sk line" style="width:60%"></div></div>
- <div style="display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:-4px 0 10px"><button class="btn" id="pibtn" type="button" hidden>Pause all item offers</button><button class="btn" id="ovedit">Edit overview</button></div>
+ <div style="display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:-4px 0 10px"><button class="btn" id="pibtn" type="button" hidden>Pause all item offers</button><button class="btn" id="piresume" type="button" hidden>Resume all item offers</button><button class="btn" id="ovedit">Edit overview</button></div>
  <div class="muted" id="pimsg" hidden style="text-align:right;font-size:12.5px;margin:-4px 0 10px"></div>
  <div id="ovbar" class="panel" hidden></div>
  <div id="ovg">
@@ -5058,6 +5072,16 @@ select option,select optgroup{background-color:Canvas;color:CanvasText}
 <script>
 const DA={
 "Pause all item offers": "Pause alle items",
+"Resume all item offers": "Start alle items igen",
+"Resume N item offers? Click again": "Start N items igen? Klik igen",
+"Resuming": "Starter",
+"Resumed": "Startet",
+"Could not resume": "Kunne ikke starte",
+"No paused item offers to resume (only the ones the pause button paused)": "Ingen items at starte igen (kun dem, pause-knappen satte på pause)",
+"Only the items the pause button paused. Account offers are not touched.": "Kun de items, pause-knappen satte på pause. Konto-offers røres ikke.",
+"still paused on Eldorado": "er stadig på pause på Eldorado",
+"Resume finished with problems": "Start igen blev færdig med problemer",
+"Item offers resumed": "Items er startet igen",
 "Pause N item offers? Click again": "Pause N items? Klik igen",
 "Checking...": "Tjekker...",
 "Pausing": "Pauser",
@@ -5814,47 +5838,57 @@ let MAIN="USD",RATES={},RATES_LIVE=false,RATES_DATE=null,isAdmin=false,prefsAppl
 const CID=(()=>{try{let c=localStorage.getItem("cid");if(!c||!/^[A-Za-z0-9_-]{6,40}$/.test(c)){c=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(36).padStart(2,"0")).join("").slice(0,20);localStorage.setItem("cid",c);}return c;}catch(e){return "";}})();
 if(CID){const _f=window.fetch.bind(window);window.fetch=(u,o)=>{o=o||{};if(typeof u==="string"&&u[0]==="/"){const h=new Headers(o.headers||{});h.set("X-Client",CID);o={...o,headers:h};}return _f(u,o);};}
 const post=(url,body,method)=>fetch(url,{method:method||"POST",headers:{"X-Requested-With":"dashboard","Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
-// ---- front page button: pause ALL item offers (never accounts). 1st click = ask the server what it would pause, 2nd click = do it.
-const PI={arm:false,armT:null,busy:false,poll:null,init:false};
+// ---- front page buttons: pause ALL item offers / start them again (never accounts). 1st click = ask the server what it would change, 2nd click = do it.
+const PI={arm:"",armT:null,busy:false,poll:null,init:false};
+const PIK={pause:{id:"pibtn",label:"Pause all item offers",sure:"Pause N item offers? Click again",none:"No active item offers to pause",
+  note:"Only items. Account offers are not touched.",ing:"Pausing",bad:"Could not pause",ok:"Item offers paused",probs:"Pause finished with problems"},
+ resume:{id:"piresume",label:"Resume all item offers",sure:"Resume N item offers? Click again",none:"No paused item offers to resume (only the ones the pause button paused)",
+  note:"Only the items the pause button paused. Account offers are not touched.",ing:"Resuming",bad:"Could not resume",ok:"Item offers resumed",probs:"Resume finished with problems"}};
 function piMsg(text,bad){const m=$("pimsg");if(!m)return;m.textContent=text||"";m.hidden=!text;m.style.color=bad?"var(--red)":"";}
-function piReset(){PI.arm=false;clearTimeout(PI.armT);const b=$("pibtn");if(!b)return;b.disabled=false;b.style.background="";b.style.color="";b.textContent=t("Pause all item offers");}
+function piPlain(b,k){b.disabled=false;b.style.background="";b.style.color="";b.textContent=t(PIK[k].label);}
+function piReset(){PI.arm="";clearTimeout(PI.armT);Object.keys(PIK).forEach(k=>{const b=$(PIK[k].id);if(b)piPlain(b,k);});}
 function piDone(j){
- let txt;
- if(j.state==="error")txt=t("Could not pause")+": "+(j.error||"");
- else{txt=`${t("Paused")} ${j.paused} ${t("of")} ${j.total}`+(j.failed?` · ${j.failed} ${t("failed")}`:"");
-  if(j.paused>0&&j.still_active>0)txt+=` · ${j.still_active} ${t("still active on Eldorado")}`;
-  if(j.aborted)txt+=` · ${j.aborted}`;else if(j.errors&&j.errors.length)txt+=` · ${j.errors[0]}`;}
- const bad=j.state==="error"||j.failed>0||j.still_active>0;
- piMsg(txt,bad);toast(bad?t("Pause finished with problems"):t("Item offers paused"),txt);
+ const k=j.kind==="resume"?"resume":"pause",K=PIK[k];let txt,bad;
+ if(j.state==="error"){txt=t(K.bad)+": "+(j.error||"");bad=true;}
+ else{const n=k==="resume"?j.resumed:j.paused,left=k==="resume"?j.still_paused:j.still_active;
+  txt=`${t(k==="resume"?"Resumed":"Paused")} ${n} ${t("of")} ${j.total}`+(j.failed?` · ${j.failed} ${t("failed")}`:"");
+  if(n>0&&left>0)txt+=` · ${left} ${t(k==="resume"?"still paused on Eldorado":"still active on Eldorado")}`;
+  if(j.aborted)txt+=` · ${j.aborted}`;else if(j.errors&&j.errors.length)txt+=` · ${j.errors[0]}`;
+  bad=j.failed>0||left>0;}
+ piMsg(txt,bad);toast(bad?t(K.probs):t(K.ok),txt);
 }
 async function piStatus(){
  try{const r=await fetch("/api/pause-items/status");if(!r.ok)return;const j=await r.json();
-  if(j.state==="running"){PI.busy=true;const b=$("pibtn");if(b){b.disabled=true;b.style.background="";b.style.color="";b.textContent=`${t("Pausing")} ${(j.paused||0)+(j.failed||0)}/${j.total||"?"}`;}
+  if(j.state==="running"){PI.busy=true;const k=j.kind==="resume"?"resume":"pause";
+   Object.keys(PIK).forEach(x=>{const b=$(PIK[x].id);if(!b)return;b.disabled=true;b.style.background="";b.style.color="";
+    b.textContent=x===k?`${t(PIK[k].ing)} ${(j.paused||0)+(j.resumed||0)+(j.failed||0)}/${j.total||"?"}`:t(PIK[x].label);});
    if(!PI.poll)PI.poll=setInterval(piStatus,1200);return;}
   if(PI.poll){clearInterval(PI.poll);PI.poll=null;}
   if(PI.busy){PI.busy=false;piReset();piDone(j);}
  }catch(e){}
 }
 document.addEventListener("click",async e=>{
- if(e.target.id!=="pibtn"||PI.busy)return;
- const b=e.target;
- if(!PI.arm){
-  b.disabled=true;b.textContent=t("Checking...");piMsg("");
-  try{const r=await fetch("/api/pause-items/preview");const j=await r.json().catch(()=>({}));
+ const k=e.target.id==="pibtn"?"pause":e.target.id==="piresume"?"resume":"";
+ if(!k||PI.busy)return;
+ const b=e.target,K=PIK[k];
+ if(PI.arm!==k){
+  piReset();b.disabled=true;b.textContent=t("Checking...");piMsg("");
+  try{const r=await fetch("/api/pause-items/preview?kind="+k);const j=await r.json().catch(()=>({}));
    if(!r.ok){toast(t("Could not check"),j.error||"");piReset();return;}
-   if(!j.count){piMsg(t("No active item offers to pause"));piReset();return;}
-   PI.arm=true;b.disabled=false;b.style.background="#d92d20";b.style.color="#fff";
-   b.textContent=t("Pause N item offers? Click again").replace("N",j.count);
-   piMsg(t("Only items. Account offers are not touched.")+" "+Object.entries(j.by_category||{}).map(([k,v])=>`${k}: ${v}`).join(", "));
+   if(!j.count){piMsg(t(K.none));piReset();return;}
+   PI.arm=k;b.disabled=false;b.style.background="#d92d20";b.style.color="#fff";
+   b.textContent=t(K.sure).replace("N",j.count);
+   piMsg(t(K.note)+" "+Object.entries(j.by_category||{}).map(([c,v])=>`${c}: ${v}`).join(", "));
    PI.armT=setTimeout(()=>{piReset();piMsg("");},8000);
   }catch(err){toast(t("Could not check"));piReset();}
   return;
  }
- clearTimeout(PI.armT);PI.arm=false;b.disabled=true;b.style.background="";b.style.color="";b.textContent=t("Pausing")+"...";PI.busy=true;piMsg("");
- try{const r=await post("/api/pause-items/run");const j=await r.json().catch(()=>({}));
-  if(!r.ok&&r.status!==409){toast(t("Could not pause"),j.error||"");PI.busy=false;piReset();return;}
+ clearTimeout(PI.armT);PI.arm="";PI.busy=true;piMsg("");Object.keys(PIK).forEach(x=>{const o=$(PIK[x].id);if(o)o.disabled=true;});
+ b.style.background="";b.style.color="";b.textContent=t(K.ing)+"...";
+ try{const r=await post("/api/pause-items/run",{kind:k});const j=await r.json().catch(()=>({}));
+  if(!r.ok&&r.status!==409){toast(t(K.bad),j.error||"");PI.busy=false;piReset();return;}
   piStatus();
- }catch(err){toast(t("Could not pause"));PI.busy=false;piReset();}
+ }catch(err){toast(t(K.bad));PI.busy=false;piReset();}
 });
 function syncLocal(){lsSet("lang",PREFS.lang||LANG);lsSet("accent",PREFS.accent);lsSet("cur",PREFS.currency);lsSet("sound",PREFS.sound);}
 function savePrefs(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>{post("/api/prefs",PREFS,"PUT").catch(()=>{});},300);}
@@ -6249,7 +6283,7 @@ const K0=()=>[LANG,HIDE];
 function render(d){
  isAdmin=d.user.role==="admin";
  ["navusers","navwar","navmind","navprofit","navcreate","navfill","navrestock","navprog","navserver"].forEach(id=>{$(id).hidden=!isAdmin;});
- {const pb=$("pibtn");if(pb){pb.hidden=!isAdmin;if(isAdmin&&!PI.init){PI.init=true;piStatus();}}}
+ {const pb=$("pibtn"),pr=$("piresume");if(pb){pb.hidden=!isAdmin;if(pr)pr.hidden=!isAdmin;if(isAdmin&&!PI.init){PI.init=true;piStatus();}}}
  if(ADMIN_PAGES.includes(page())&&!isAdmin){location.hash="#overview";return;}
  MAIN=d.rates.base;RATES=d.rates.rates;RATES_LIVE=d.rates.live;RATES_DATE=d.rates.date;
  if(!prefsApplied){prefsApplied=true;applyServerPrefs(d.prefs);translateStatic();setTitle();settingsUi();}
