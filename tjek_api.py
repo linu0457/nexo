@@ -24,6 +24,7 @@ from eldorado_client import EldoradoClient
 HERE = Path(__file__).resolve().parent
 REPORT = HERE / "tjek_api_rapport.txt"
 ORDER_STATES = ("Paid", "Delivered", "Received", "Completed", "Canceled")
+EXTRA_STATES = ("Disputed", "PendingReview")     # the alert programs do not look at these - shown so a "missing" order can be found
 PAUSE = 0.4
 sleep = time.sleep
 
@@ -98,22 +99,67 @@ def check_login(client, rep):
 
 def check_orders(client, rep):
     """Reads the newest 50 orders per state. Returns the orders that carry a review (for the review check)."""
-    reviewed = {}
-    for state in ORDER_STATES:
+    reviewed, recent = {}, []
+    for state in ORDER_STATES + EXTRA_STATES:
         path = "/api/v1/orders/me/seller/orders"
         code, data, body = probe(client, "GET", path, {"displayFilter": "DisplaySellingOrders", "orderState": state,
                                                        "isAscendingDateOrder": "false", "pageSize": 50})
         name = f"Orders ({state})"
         if code != 200:
-            rep.fail(name, code, f"GET {path}?orderState={state}", body)
+            if state in EXTRA_STATES:           # extra look only: a refusal here is not an error in the shop
+                rep.out(f"  [--]   {name}: kunne ikke laeses ({code if code else 'ingen forbindelse'}) - det er ikke et problem for butikken")
+            else:
+                rep.fail(name, code, f"GET {path}?orderState={state}", body)
         else:
             res = (data or {}).get("results") or []
             withrev = [o for o in res if o.get("id") and o.get("review")]
             rep.ok(name, f"{len(res)} ordrer, {len(withrev)} med review")
             for o in withrev:
                 reviewed[o["id"]] = o
+            recent += [(state, o) for o in res if o.get("id")]
         sleep(PAUSE)
+    try:
+        show_recent(rep, recent)
+    except Exception as e:                      # never let the extra listing break the check
+        rep.out(f"  [--]   Nyeste ordrer kunne ikke vises ({type(e).__name__})")
     return list(reviewed.values())
+
+
+def _known_ids(name):
+    try:
+        d = json.loads((HERE / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return set(d) if isinstance(d, dict) else None
+
+
+def show_recent(rep, recent, n=8):
+    """The newest orders over ALL states, and whether the alert bot (ledger.json) and the dashboard (orders_db.json) know them."""
+    import order_alerts as OA
+    if not recent:
+        return
+    rows = sorted(recent, key=lambda so: OA.order_time(so[1]), reverse=True)[:n]
+    bot, dash = _known_ids("ledger.json"), _known_ids("orders_db.json")
+    yn = lambda ids, oid: "?" if ids is None else ("ja" if oid in ids else "NEJ")
+    rep.out("")
+    rep.out(f"  Nyeste {len(rows)} ordrer (alle states) - og om varsler-programmet og dashboardet kender dem:")
+    unseen = []
+    for state, o in rows:
+        t = OA.order_time(o)
+        t = t.astimezone(OA.TZ) if OA.TZ else t.astimezone()
+        price = o.get("totalPrice") or {}
+        b, d = yn(bot, o["id"]), yn(dash, o["id"])
+        rep.out(f"     {t:%d/%m %H:%M}  {state:<13} {str(o['id'])[:8]}  {price.get('amount', '?')} {price.get('currency', '')}".rstrip()
+                + f"   varsler: {b}   dashboard: {d}")
+        if state in EXTRA_STATES:
+            unseen.append(state)
+        elif "NEJ" in (b, d) and state != "Canceled":
+            unseen.append(state)
+    if any(s in EXTRA_STATES for s in unseen):
+        rep.out(f"  -> En ordre staar i {'/'.join(sorted({s for s in unseen if s in EXTRA_STATES}))}. Det state tjekker varsler-programmet ikke - "
+                "derfor kommer der ingen besked foer den skifter til Paid/Delivered.")
+    elif unseen:
+        rep.out("  -> En nyere ordre er IKKE kendt af varsler-programmet/dashboardet. Er de to programmer startet og ikke frosset (klik i vinduet staar de stille til du trykker Enter)?")
 
 
 def check_reviews(rep, reviewed):
