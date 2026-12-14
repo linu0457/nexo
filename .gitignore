@@ -5,6 +5,8 @@
 vapid*
 ledger.json
 orders_db.json
+disputes_seen.json
+disputes_push_seen.json
 users.json
 devices.json
 prefs.json

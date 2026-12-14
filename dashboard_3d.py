@@ -586,10 +586,33 @@ def _history_job(client):
         _hist["busy"] = False
 
 
+DISPUTES_PUSH_FILE = Path("disputes_push_seen.json")    # orders a "disputed" push was already sent for
+
+
+def check_disputes_push(client):
+    """Phone push the first time an order shows up as Disputed. Never breaks the orders page if it fails."""
+    import order_alerts as OA
+    try:
+        found = OA.fetch_disputed(client)
+    except Exception as e:
+        code = getattr(getattr(e, "response", None), "status_code", None)
+        OA.warn_once("dash-disputes", f"Disputes: check skipped ({code or type(e).__name__}) - the orders page still works.")
+        return
+    OA._WARNED.discard("dash-disputes")
+    for o in OA.new_disputes(found, DISPUTES_PUSH_FILE):
+        price = o.get("totalPrice") or {}
+        amt = f"{price.get('amount', '?')} {price.get('currency', '')}".strip()
+        buyer = o.get("buyerUsername") or "?"
+        print(f"Disputes: order {str(o['id'])[:8]} is disputed - sending the push", flush=True)
+        notify_event("orders", {"da": ("Dispute på ordre", f"{amt} · {buyer}"), "en": ("Order disputed", f"{amt} · {buyer}")},
+                     "/#orders", tag="dispute-" + str(o["id"])[:8])
+
+
 def refresh_orders(client):
     from order_alerts import fetch_canceled_ids, fetch_orders, load_ignored, net_of, order_time
     gone = fetch_canceled_ids(client) | load_ignored()
     out = ingest_orders(fetch_orders(client), gone, order_time, net_of)
+    check_disputes_push(client)
     if not _hist["busy"] and time.time() - _hist["at"] > 6 * 3600:    # at start and every 6 hours: fetch ALL older orders too
         _hist["busy"], _hist["at"] = True, time.time()
         threading.Thread(target=_history_job, args=(client,), daemon=True).start()
@@ -2184,13 +2207,14 @@ def _pick(v, lang):
     return (v.get(lang) or v.get("da") or "") if isinstance(v, dict) else v
 
 
-def notify_event(kind, texts, url):
-    """Push about something that happened in the shop. texts = {"da": (title, body), "en": (title, body)}"""
+def notify_event(kind, texts, url, tag=None):
+    """Push about something that happened in the shop. texts = {"da": (title, body), "en": (title, body)}.
+    tag: pushes with the same tag replace each other on the phone (default: the kind)."""
     threading.Thread(target=send_push, args=({k: v[0] for k, v in texts.items()}, {k: v[1] for k, v in texts.items()}),
-                     kwargs={"kind": kind, "url": url, "skip_present": True}, daemon=True).start()
+                     kwargs={"kind": kind, "url": url, "skip_present": True, "tag": tag}, daemon=True).start()
 
 
-def send_push(title, body, skip_user=None, skip_present=True, webpush_fn=None, kind="warroom", url="/#warroom", only_user=None, skip_dev=None):
+def send_push(title, body, skip_user=None, skip_present=True, webpush_fn=None, kind="warroom", url="/#warroom", only_user=None, skip_dev=None, tag=None):
     """Sends a notification to every subscribed admin device that wants this kind. Dead subscriptions are removed.
     title/body can be a text or {"da": ..., "en": ...} (each person gets the language they chose)."""
     if DEMO or PREVIEW:
@@ -2225,7 +2249,7 @@ def send_push(title, body, skip_user=None, skip_present=True, webpush_fn=None, k
             print(f"Push {kind}: skipped {who} ({kind} is switched off in Settings)", flush=True)
             continue
         lang = pr["lang"] or "da"
-        payload = json.dumps({"title": str(_pick(title, lang)), "body": str(_pick(body, lang))[:140], "url": url, "tag": kind})
+        payload = json.dumps({"title": str(_pick(title, lang)), "body": str(_pick(body, lang))[:140], "url": url, "tag": tag or kind})
         try:
             webpush_fn(subscription_info=s["sub"], data=payload, vapid_private_key=str(VAPID_FILE),
                        vapid_claims={"sub": PUSH_CONTACT}, ttl=3600, timeout=10)
@@ -3186,7 +3210,8 @@ BACKUP_KEEP = 14
 # Your data. Secrets (.env, *.key, *.pem) are deliberately NOT included, so a backup is safe to download.
 BACKUP_NAMES = ("ledger.json", "orders_db.json", "users.json", "devices.json", "prefs.json", "costs.json", "unitcosts.json",
                 "push_subs.json", "warroom.json", "mindmap.json", "refill_log.json", "history.json", "history_backfill.done",
-                "ignore_orders.txt", "additional_info.txt", "auto_restock.json", "fyld_log.json", "opret_log.json")
+                "ignore_orders.txt", "additional_info.txt", "auto_restock.json", "fyld_log.json", "opret_log.json",
+                "disputes_seen.json", "disputes_push_seen.json")
 BACKUP_GLOBS = ("keys*.txt", "*_state.json", "spinner_photo.img")
 BACKUP_RE = re.compile(r"^backup-\d{4}-\d{2}-\d{2}_\d{6}(-manual|-safety)?\.zip$")
 _backup_lock = threading.Lock()

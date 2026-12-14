@@ -2,6 +2,7 @@
 
 Checks the states Paid, Delivered, Received and Completed, so orders that are delivered
 automatically (like accounts with instant delivery) are caught too.
+It also tells you (once per order) when a buyer opens a DISPUTE on an order (state "Disputed").
 
 READ ONLY. Does not change anything on your Eldorado account.
 - Console: plain text
@@ -229,6 +230,117 @@ def build_message(o, ledger):
     return text, embed
 
 
+DISPUTE_COLOR = 0xE74C3C   # red bar for a dispute
+DISPUTES_FILE = Path("disputes_seen.json")   # order ids a dispute alert was already sent for (Discord/Telegram)
+DISPUTE_FIRST_RUN_MAX = 5                    # first start: announce at most this many disputes that are already open
+
+
+def dispute_reason(o):
+    """What the buyer wrote, if Eldorado sends it. Eldorado's field names for this are not known for sure, so look in the usual places
+    and only ever use plain text (cut short)."""
+    d = o.get("latestDispute") or o.get("dispute") or {}
+    if isinstance(d, str):
+        d = {"reason": d}
+    if not isinstance(d, dict):
+        return ""
+    for key in ("reason", "disputeReason", "reasonText", "description", "message", "comment", "title", "type"):
+        v = d.get(key)
+        if isinstance(v, (str, int, float)) and str(v).strip():
+            return " ".join(str(v).split())[:200]
+    return ""
+
+
+def build_dispute_message(o):
+    """Returns (plain_text, discord_embed) for an order a buyer has disputed."""
+    details = o.get("orderOfferDetails") or {}
+    price = o.get("totalPrice") or {}
+    item = details.get("offerTitle") or details.get("gameCategoryTitle") or "?"
+    price_text = f"{price.get('amount', '?')} {price.get('currency', '')}".strip()
+    buyer = o.get("buyerUsername", "?")
+    order_id = o.get("id")
+    reason = dispute_reason(o)
+    text = (
+        "DISPUTE on Eldorado!\n"
+        f"Item: {item}\n"
+        f"Price: {price_text}\n"
+        f"Buyer: {buyer}\n"
+        + (f"Reason: {reason}\n" if reason else "") +
+        f"Order ID: {order_id}\n"
+        "\nAnswer it on Eldorado (the seller API cannot handle disputes)."
+    )
+    code = lambda v: str(v).replace("`", "'")
+    description = (
+        f"Item: `{code(item)}`\n"
+        f"Price: `{code(price_text or '?')}`\n"
+        + (f"Reason: `{code(reason)}`\n" if reason else "") +
+        f"\n**Buyer:** {buyer}\n"
+        f"**Order ID:** `{code(order_id)}`\n"
+        f"\nAnswer it on Eldorado - the seller API cannot handle disputes."
+    )
+    footer = {"text": SHOP_NAME}
+    if FOOTER_ICON_URL:
+        footer["icon_url"] = FOOTER_ICON_URL
+    embed = {"title": "Order disputed", "description": description, "color": DISPUTE_COLOR, "footer": footer,
+             "timestamp": datetime.now(timezone.utc).isoformat()}
+    return text, embed
+
+
+_SEEN_MEM = {}      # file name -> set of ids (kept in memory too, so a file that cannot be written does not mean an alert every minute)
+_WARNED = set()
+
+
+def warn_once(key, text):
+    """Prints a problem the first time only (and again after it has been fixed and comes back)."""
+    if key not in _WARNED:
+        _WARNED.add(key)
+        print(text, flush=True)
+
+
+def fetch_disputed(client):
+    """The newest 50 orders in the state Disputed (read only)."""
+    data = client.request(
+        "GET",
+        "/api/v1/orders/me/seller/orders",
+        params={
+            "displayFilter": "DisplaySellingOrders",
+            "orderState": "Disputed",
+            "isAscendingDateOrder": "false",
+            "pageSize": 50,
+        },
+    ) or {}
+    return [o for o in data.get("results") or [] if o.get("id")]
+
+
+def new_disputes(orders, seen_file):
+    """The disputed orders that were not announced before (oldest first), and marks them as announced.
+    First time ever (no file yet): the ones already open are announced too, but at most DISPUTE_FIRST_RUN_MAX of them."""
+    key = str(seen_file)
+    first = False
+    if key not in _SEEN_MEM:
+        try:
+            ids = json.loads(Path(seen_file).read_text(encoding="utf-8"))
+            _SEEN_MEM[key] = {str(i) for i in ids} if isinstance(ids, list) else set()
+        except FileNotFoundError:
+            _SEEN_MEM[key], first = set(), True
+        except (OSError, ValueError):
+            _SEEN_MEM[key] = set()
+    seen = _SEEN_MEM[key]
+    fresh = [o for o in orders if o["id"] not in seen]
+    fresh.sort(key=order_time)
+    if first and len(fresh) > DISPUTE_FIRST_RUN_MAX:
+        print(f"{len(fresh)} disputes were already open at the first start - announcing the newest {DISPUTE_FIRST_RUN_MAX}.", flush=True)
+        fresh_announce = fresh[-DISPUTE_FIRST_RUN_MAX:]
+    else:
+        fresh_announce = fresh
+    if fresh or first:
+        seen.update(o["id"] for o in fresh)
+        try:
+            Path(seen_file).write_text(json.dumps(sorted(seen)[-2000:]), encoding="utf-8")
+        except OSError:
+            pass
+    return fresh_announce
+
+
 def post_with_retry(name, url, payload, tries=4):
     """Sends one message. Discord (and Telegram) now and then answer 429 "slow down" or 5xx, or the network blinks: that is not a reason to
     lose the message - try again a few times (after the wait Discord asks for). Returns True when it was delivered. Never raises.
@@ -427,6 +539,28 @@ def is_fresh(o):
     return age.total_seconds() <= ALERT_WINDOW_MINUTES * 60
 
 
+def deliver(send, msg):
+    """Sends one alert; if some channel did not get it, it is tried again on the next checks (see PENDING)."""
+    failed = send(*msg)
+    if isinstance(failed, list) and failed:      # the real notify() answers with the channels that did not get it
+        PENDING.append({"msg": msg, "only": failed, "tries": 0})
+        print(f"Alert not delivered to {', '.join(failed)} - will try again on the next checks.", flush=True)
+
+
+def check_disputes(client, send=notify):
+    """One alert per order the first time it shows up as Disputed. A problem here never stops the order alerts."""
+    try:
+        found = fetch_disputed(client)
+    except Exception as e:
+        code = getattr(getattr(e, "response", None), "status_code", None)
+        warn_once("disputes", f"Dispute check skipped ({code or type(e).__name__}) - the order alerts still work.")
+        return
+    _WARNED.discard("disputes")
+    for o in new_disputes(found, DISPUTES_FILE):
+        print(f"Dispute on order {str(o['id'])[:8]}", flush=True)
+        deliver(send, build_dispute_message(o))
+
+
 def check_once(client, ledger, send=notify):
     """Fetches orders, notifies about new ones, returns the updated ledger."""
     if PENDING:
@@ -452,11 +586,8 @@ def check_once(client, ledger, send=notify):
         record(ledger, o)  # record first, so the totals include this order
         log_event("add", o["id"], ledger[o["id"]])
         if state == "Paid" or is_fresh(o):
-            msg = build_message(o, ledger)
-            failed = send(*msg)
-            if isinstance(failed, list) and failed:      # the real notify() answers with the channels that did not get it
-                PENDING.append({"msg": msg, "only": failed, "tries": 0})
-                print(f"Order alert not delivered to {', '.join(failed)} - will try again on the next checks.", flush=True)
+            deliver(send, build_message(o, ledger))
+    check_disputes(client, send)
     return ledger
 
 
