@@ -229,30 +229,78 @@ def build_message(o, ledger):
     return text, embed
 
 
-def notify(text, embed=None):
-    print(text + "\n" + "-" * 30, flush=True)
+def post_with_retry(name, url, payload, tries=4):
+    """Sends one message. Discord (and Telegram) now and then answer 429 "slow down" or 5xx, or the network blinks: that is not a reason to
+    lose the message - try again a few times (after the wait Discord asks for). Returns True when it was delivered. Never raises.
+    A refusal that will not get better by waiting (wrong webhook: 400/401/403/404) is reported at once."""
+    for n in range(tries):
+        try:
+            r = requests.post(url, json=payload, timeout=10)
+            if r.status_code < 400:
+                return True
+            code = r.status_code
+            if code != 429 and code < 500:
+                print(f"{name} error: {code} - the message was NOT delivered (check the webhook / token in .env)", flush=True)
+                return False
+            wait = 2 * (n + 1)
+            if code == 429:
+                try:
+                    wait = float(r.headers.get("Retry-After") or (r.json() or {}).get("retry_after") or wait)
+                except (ValueError, TypeError):
+                    pass
+            wait = max(1.0, min(wait, 30.0))
+            why = str(code)
+        except requests.RequestException as e:
+            wait, why = 2 * (n + 1), type(e).__name__
+        if n < tries - 1:
+            print(f"{name} error: {why} - trying again in {wait:.0f} seconds", flush=True)
+            time.sleep(wait)
+    print(f"{name} error: {why} - the message was NOT delivered after {tries} tries", flush=True)
+    return False
+
+
+def notify(text, embed=None, only=None):
+    """Sends the message to Telegram and/or Discord (whatever is set in .env). Returns the list of channels that did NOT get it
+    (empty = all delivered). `only` = just try these channels (used when an earlier send half-failed)."""
+    if only is None:
+        print(text + "\n" + "-" * 30, flush=True)
+    failed = []
 
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     chat_id = os.getenv("TELEGRAM_CHAT_ID")
-    if token and chat_id:
-        try:
-            requests.post(
-                f"https://api.telegram.org/bot{token}/sendMessage",
-                json={"chat_id": chat_id, "text": text},
-                timeout=10,
-            )
-        except requests.RequestException as e:
-            print("Telegram error:", type(e).__name__)
+    if token and chat_id and (only is None or "Telegram" in only):
+        if not post_with_retry("Telegram", f"https://api.telegram.org/bot{token}/sendMessage", {"chat_id": chat_id, "text": text}):
+            failed.append("Telegram")
 
     webhook = os.getenv("DISCORD_WEBHOOK_URL")
-    if webhook:
-        payload = {"embeds": [embed]} if embed else {"content": text}
+    if webhook and (only is None or "Discord" in only):
+        if not post_with_retry("Discord", webhook, {"embeds": [embed]} if embed else {"content": text}):
+            failed.append("Discord")
+    return failed
+
+
+# Alerts that could not be delivered (Discord down, 429, no internet for a moment): tried again on the next polls, so a bad minute
+# does not mean a lost order alert. Only kept in memory; after MAX_RESEND polls (about half an hour) it gives up and says so.
+PENDING = []
+MAX_RESEND = 30
+
+
+def resend_pending(send):
+    for item in list(PENDING):
+        item["tries"] += 1
         try:
-            r = requests.post(webhook, json=payload, timeout=10)
-            if r.status_code >= 400:
-                print("Discord error:", r.status_code)
-        except requests.RequestException as e:
-            print("Discord error:", type(e).__name__)
+            failed = send(*item["msg"], only=item["only"]) if item["only"] else send(*item["msg"])
+        except Exception as e:
+            print("Resend error:", type(e).__name__, e, flush=True)
+            failed = item["only"] or ["?"]
+        if not failed:
+            PENDING.remove(item)
+            print("An order alert that failed earlier has now been delivered.", flush=True)
+        elif item["tries"] >= MAX_RESEND:
+            PENDING.remove(item)
+            print("GAVE UP: an order alert could not be delivered after", item["tries"], "tries:", item["msg"][0][:120], flush=True)
+        else:
+            item["only"] = failed
 
 
 # ---------- main loop ----------
@@ -381,6 +429,8 @@ def is_fresh(o):
 
 def check_once(client, ledger, send=notify):
     """Fetches orders, notifies about new ones, returns the updated ledger."""
+    if PENDING:
+        resend_pending(send)
     orders = fetch_orders(client)
     canceled = fetch_canceled_ids(client) | load_ignored()
     removed = [oid for oid in canceled if oid in ledger]
@@ -402,7 +452,11 @@ def check_once(client, ledger, send=notify):
         record(ledger, o)  # record first, so the totals include this order
         log_event("add", o["id"], ledger[o["id"]])
         if state == "Paid" or is_fresh(o):
-            send(*build_message(o, ledger))
+            msg = build_message(o, ledger)
+            failed = send(*msg)
+            if isinstance(failed, list) and failed:      # the real notify() answers with the channels that did not get it
+                PENDING.append({"msg": msg, "only": failed, "tries": 0})
+                print(f"Order alert not delivered to {', '.join(failed)} - will try again on the next checks.", flush=True)
     return ledger
 
 

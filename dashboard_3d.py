@@ -485,7 +485,10 @@ def ingest_orders(found, gone, order_time, net_of):
     for e in events:
         if e["time"] >= cutoff:
             amt = f"{e['price']['amount']:.2f} {e['price']['currency']}"
+            print(f"Orders: new order {str(e.get('id') or '')[:8]} ({amt}) - sending the push", flush=True)
             notify_event("orders", {"da": ("Ny ordre", f"{amt} · {e['buyer']}"), "en": ("New order", f"{amt} · {e['buyer']}")}, "/#orders")
+        else:
+            print(f"Orders: order {str(e.get('id') or '')[:8]} is new here but older than 2 hours - no push", flush=True)
     return out
 
 
@@ -546,13 +549,18 @@ def fetch_all_orders(client, states):
 
 
 def ingest_history(found, gone, order_time):
-    """Adds OLD orders to the orders page. Only adds orders that are not there yet; nothing else is touched."""
+    """Adds OLD orders to the orders page. Only adds orders that are not there yet; nothing else is touched.
+    Orders from the last 3 hours are left to the live check: that is the one that sends the "New order" push, and an order that the
+    history scan added first would never have been announced."""
     added = 0
+    young = datetime.now(timezone.utc) - timedelta(hours=3)
     with _odb_lock:
         db = odb()
         for state, o in found:
             oid = o["id"]
             if oid in db or oid in gone:
+                continue
+            if order_time(o) > young:
                 continue
             d = o.get("orderOfferDetails") or {}
             db[oid] = {"id": oid, "log": {}, "first": "", "time": order_time(o).astimezone(timezone.utc).isoformat(), "state": state,
