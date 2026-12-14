@@ -2826,11 +2826,13 @@ def _prog_loop(p, path, env, fast):
                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         except OSError as e:
             _prog_add(p, f"could not start: {e}")
+            print(f"[{p.name:<8}] -- could not start: {e}\n", end="", flush=True)
             p.state = "crashed"
             _prog_stop.wait(30)
             continue
         p.proc, p.started, p.code, p.state = proc, time.time(), None, "running"
         _prog_add(p, "started")
+        print(f"[{p.name:<8}] -- started (pid {proc.pid})\n", end="", flush=True)      # nexo_gui.py reads these lines (one write, so they are not torn apart)
         for line in proc.stdout:
             text = line.rstrip()
             _prog_add(p, text)
@@ -2845,6 +2847,7 @@ def _prog_loop(p, path, env, fast):
         p.restarts += 1
         p.state = "restarting" if manual else "crashed"
         _prog_add(p, f"stopped (code {code}), starting again in {wait}s")
+        print(f"[{p.name:<8}] -- stopped (code {code}), starting again in {wait}s\n", end="", flush=True)
         p.wake.wait(wait)
         p.wake.clear()
 

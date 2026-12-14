@@ -10,7 +10,7 @@ echo  2. ALT fra den gamle konto gemmes i mappen "arkiv" ^(zip + laesbar JSON + 
 echo  3. Siden nulstilles, saa den starter frisk. Intet bliver slettet - det flyttes til arkivet.
 echo  4. .env aabnes, saa du kan saette den nye kontos noegler ind. De skrives aldrig i chatten.
 echo.
-echo  Luk selv eventuelle vinduer der koerer start_all.py / opdater.bat, hvis du har dem aabne.
+echo  Tryk Stop i Nexo-vinduet (eller luk de vinduer der koerer start_all.py), hvis du har dem aabne.
 echo.
 pause
 echo.
