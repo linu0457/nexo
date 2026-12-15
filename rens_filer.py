@@ -5,7 +5,11 @@ stats_board.py and stock_board.py.
   py rens_filer.py --kun-se -> only look, change nothing
 
 What it does:
- 1. Removes the hidden code block from the top of any .py file (a copy of the file is saved in karantaene).
+ 1. Cleans every infected program/script file (a copy of the infected file is saved in karantaene first):
+      .py with the hidden block at the top -> the block is cut out
+      any other infected file that is part of this program (.bat, .cmd, .ps1, .vbs, .py ...) -> the clean version from
+        GitHub is put back (git checkout) - that includes rens_filer.bat itself
+      a file that is not part of the program -> the lines that look like the downloader are removed
  2. Moves strange program files (.exe .dll .scr ...) out of this folder into karantaene (renamed .quarantine).
  3. Stops and moves the hidden program the downloader leaves in your Temp folder (32 letters/numbers + .exe).
  4. Shows start-up entries and network connections that look wrong.
@@ -32,7 +36,9 @@ B64 = re.compile("a" + "HR0" + "cDov|" + "a" + "HR0" + "cHM6")
 IPURL = re.compile(r"https?://((?:\d{1,3}\.){3}\d{1,3})")
 PS = "power" + "shell"
 DL = tuple(a + b for a, b in (("downloadf", "ile"), ("downloads", "tring"), ("invoke-web", "request"), ("bits", "admin"),
-                              ("certu", "til -urlcache"), ("net.web", "client")))
+                              ("certu", "til -urlcache"), ("net.web", "client"), ("start-bits", "transfer")))
+EXEC = re.compile(r"\b(?:ex" + r"ec|ev" + r"al)\s*\(\s*(?:base64|zlib|codecs|marshal|bytes\.fromhex)")
+SCRIPT_EXT = (".py", ".pyw", ".bat", ".cmd", ".ps1", ".vbs", ".hta", ".wsf", ".js", ".sh")   # the same kinds of files the dashboard scans
 BADNET = "193.178." + "158."
 EXE_EXT = {".exe", ".dll", ".scr", ".com", ".msi", ".pif", ".jar", ".lnk"}
 ALLOW = {"caddy.exe", "nssm.exe", "cloudflared.exe"}
@@ -60,6 +66,8 @@ def suspicious(text):
         if not private(m.group(1)):
             r.append("link to a raw IP address " + m.group(1))
             break
+    if EXEC.search(text):
+        r.append("runs hidden encoded code")
     if PS in low and any(x in low for x in DL):
         r.append("hidden PowerShell that downloads files")
     return r
@@ -115,11 +123,69 @@ def ps(cmd):
         return ""
 
 
+def git(*args):
+    try:
+        r = subprocess.run(["git", *args], cwd=str(HERE), capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout
+    except (OSError, subprocess.SubprocessError):
+        return 127, ""
+
+
+def tracked_files():
+    """The files that belong to the program (git knows them) - empty if git cannot be used."""
+    rc, out = git("ls-files", "-z")
+    return {x.replace("\\", "/") for x in out.split("\0") if x} if rc == 0 else set()
+
+
+def strip_bad_lines(text):
+    """For a script file that is not part of the program: leaves out the lines that look like the downloader, and the
+    lines they continue onto (a line ending in ^ continues on the next). Returns (new text, number of lines removed)."""
+    lines = text.splitlines(keepends=True)
+    keep, removed, i = [], 0, 0
+    while i < len(lines):
+        if suspicious(lines[i]):
+            removed += 1
+            while lines[i].rstrip("\r\n").rstrip().endswith("^") and i + 1 < len(lines):
+                i += 1
+                removed += 1
+            i += 1
+            continue
+        keep.append(lines[i])
+        i += 1
+    return "".join(keep), removed
+
+
+def fix_file(p, rel, home, text, raw, tracked, own):
+    """Cleans one infected script file. Returns (what was done, what is still wrong - a list of reasons)."""
+    ext = p.suffix.lower()
+    is_py = ext in (".py", ".pyw")
+    uniq(p.name + ".smittet.txt").write_bytes(raw)           # keep the infected file first
+    done = []
+    if is_py and BLOCK.match(text) and not own:
+        cleaned = BLOCK.sub("", text, count=1)
+        nl = "\r\n" if b"\r\n" in raw[:2000] else "\n"
+        p.write_bytes(cleaned.replace("\r\n", "\n").replace("\n", nl).encode("utf-8"))
+        done.append("den skjulte blok fjernet")
+    elif home and not own and str(rel).replace("\\", "/") in tracked:
+        rc, _ = git("checkout", "HEAD", "--", str(rel).replace("\\", "/"))
+        if rc == 0:
+            done.append("den rene version fra GitHub sat tilbage")
+    cur = p.read_bytes().decode("utf-8", errors="ignore")      # bytes, so that Windows line ends (\r\n) are seen as they are
+    if suspicious(cur) and not is_py and not own:
+        new, n = strip_bad_lines(cur)
+        if n:
+            nl = "\r\n" if "\r\n" in cur[:2000] else "\n"
+            p.write_bytes(new.replace("\r\n", "\n").replace("\n", nl).encode("utf-8"))
+            done.append(f"{n} mistaenkelige linjer fjernet")
+    return " + ".join(done), suspicious(p.read_text(encoding="utf-8", errors="ignore"))
+
+
 def main():
     say("=" * 60)
     say(" RENS FILER" + ("  (kun se - der aendres intet)" if LOOK else ""))
     say("=" * 60)
     fixed, moved, warn = 0, 0, []
+    tracked = tracked_files()
     roots = [(HERE, True)] + [(r, False) for r in extra_roots()]
     for base, home in roots:
         say(f"\nTjekker {base} ...")
@@ -141,7 +207,7 @@ def main():
                         except OSError as e:
                             warn.append(f"{rel}: kunne ikke flyttes ({e})")
                     continue
-                if ext not in (".py", ".pyw", ".bat", ".cmd", ".ps1", ".vbs"):
+                if ext not in SCRIPT_EXT:
                     continue
                 try:
                     if p.stat().st_size > 3_000_000:
@@ -153,28 +219,25 @@ def main():
                 why = suspicious(text)
                 if not why:
                     continue
-                if ext in (".py", ".pyw") and BLOCK.match(text) and p.resolve() != Path(__file__).resolve():
-                    say(f"[SMITTET] {rel}: {', '.join(why)}")
-                    if LOOK:
-                        say("          -> ville fjerne den skjulte blok")
-                        continue
-                    try:
-                        uniq(p.name + ".smittet.txt").write_bytes(raw)
-                        cleaned = BLOCK.sub("", text, count=1)
-                        nl = "\r\n" if b"\r\n" in raw[:2000] else "\n"
-                        p.write_bytes(cleaned.replace("\r\n", "\n").replace("\n", nl).encode("utf-8"))
-                    except OSError as e:
-                        warn.append(f"{rel}: kunne ikke renses ({e}) - luk programmer der bruger filen og koer igen")
-                        continue
-                    again = suspicious(p.read_text(encoding="utf-8", errors="ignore"))
-                    if again:
-                        warn.append(f"{rel}: der er stadig noget mistaenkeligt ({', '.join(again)}) - se det igennem")
-                        say("          -> blok fjernet, men der er stadig noget i filen")
-                    else:
-                        say("          -> RENSET (original gemt i karantaene som .txt)")
-                        fixed += 1
+                own = p.resolve() == Path(__file__).resolve()
+                say(f"[SMITTET] {rel}: {', '.join(why)}")
+                if LOOK:
+                    say("          -> ville blive renset")
+                    continue
+                if own:
+                    warn.append(f"{rel}: selve rens-programmet er smittet - koer opdater.bat og proev igen")
+                    continue
+                try:
+                    done, again = fix_file(p, rel, home, text, raw, tracked, own)
+                except OSError as e:
+                    warn.append(f"{rel}: kunne ikke renses ({e}) - luk programmer der bruger filen og koer igen")
+                    continue
+                if again:
+                    warn.append(f"{rel}: der er stadig noget mistaenkeligt ({', '.join(again)}) - se det igennem")
+                    say("          -> " + (done or "intet kunne rettes") + ", men der er stadig noget i filen")
                 else:
-                    warn.append(f"{rel}: {', '.join(why)}")
+                    say("          -> RENSET: " + (done or "ok") + " (original gemt i karantaene som .txt)")
+                    fixed += 1
 
     if os.name == "nt":
         say("\nTjekker Temp, koerende programmer, autostart og planlagte opgaver ...")
@@ -240,6 +303,9 @@ def main():
         for w in warn:
             say("  - " + w)
     say()
+    if fixed or moved:
+        say("Hvis de samme filer bliver smittet igen, koerer der stadig et program der goer det - se punkt 1 herunder.")
+        say()
     say("Gor nu:")
     say("  1. Koer en FULD scanning med Windows Sikkerhed - vaelg 'Microsoft Defender Antivirus (offline scan)' - og gerne Malwarebytes.")
     say("     Det der blev hentet kan have lavet kopier af sig selv. Kun et rigtigt antivirusprogram kan finde dem alle.")
